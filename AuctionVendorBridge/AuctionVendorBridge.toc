@@ -1,0 +1,29 @@
+## Interface: 16001
+## Title: Auction Vendor Bridge
+## Notes: Previews cheap stacks whose fresh Auctionator value, after the 5% cut, is barely above (or below) the vendor price, and sells them only after you review and confirm. (/avb)
+## Author: garrish-hellwhisper
+## Version: 1.18.0
+## Category: Bags & Inventory
+## SavedVariables: AuctionVendorBridgeDB
+## OptionalDeps: Auctionator, Dejunk, Polestar, ForeverLevelingBiS
+
+src\Core.lua
+src\Api.lua
+src\Pricing.lua
+src\Threshold.lua
+src\Dejunk.lua
+src\Polestar.lua
+src\Talents.lua
+src\Craft.lua
+src\Book.lua
+src\Food.lua
+src\Mana.lua
+src\Gear.lua
+src\Soulbound.lua
+src\Rules.lua
+src\Unticked.lua
+src\Seller.lua
+src\Ui.lua
+src\Settings.lua
+src\Commands.lua
+src\Events.lua

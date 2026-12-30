@@ -1,0 +1,26 @@
+# Built release files: attach them to a GitHub release, do not commit them.
+dist/
+release/
+*.zip
+release.json
+
+# Never commit game data: saved settings hold character names.
+WTF/
+SavedVariables/
+AuctionVendorBridge.lua
+AuctionVendorBridge.lua.bak
+*.log
+
+# Tooling
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.venv/
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini

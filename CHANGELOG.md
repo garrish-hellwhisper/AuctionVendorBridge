@@ -1,0 +1,18 @@
+# Changelog
+
+## [1.18.0] - 2026-12-29
+
+The first public release. Tested in a simulated game client only, not yet in the
+live game.
+
+- **Items you untick stay unticked**, for this character, at the next merchant and
+  after a relog, until you tick them again.
+- They stay visible in the window, after the stacks that may sell, and take no
+  place in a batch. Long lists have pages.
+- `/avb exclude <item>` unticks every stack of an item. `/avb include <item>`
+  forgets it, and `/avb excluded` lists what is remembered.
+- **Include all** asks first when it would forget items from earlier visits.
+- If the saved list cannot be read, stacks start unticked, never ticked.
+- Updating from an older version keeps your settings and starts with nothing
+  unticked. Versions before 1.18.0 drop the remembered list, so back up your
+  settings first.
