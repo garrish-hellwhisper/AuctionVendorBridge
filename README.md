@@ -5,7 +5,7 @@ auction house would barely pay more for than a merchant does. You review the
 list, untick what you want to keep, and confirm. **Nothing sells without your
 Yes.**
 
-> **Testing status.** Version 1.18.0 passes its automated tests in a simulated
+> **Testing status.** Version 1.19.0 passes its automated tests in a simulated
 > game client. It has not been tested in the live game yet, and other recent
 > features have no recorded live test either. Installing it through WowUp has not
 > been tested. Read every list before you say Yes, and start with small batches
@@ -30,7 +30,7 @@ Yes.**
 
 ### Install by hand
 
-Download `AuctionVendorBridge-v1.18.0-forever.zip` from the release's **Assets**
+Download `AuctionVendorBridge-v1.19.0-forever.zip` from the release's **Assets**
 and extract it into `Interface/AddOns`. You should then have
 `Interface/AddOns/AuctionVendorBridge/AuctionVendorBridge.toc`.
 
@@ -47,11 +47,16 @@ WowUp does not install them for you.
 | --- | --- | --- |
 | Auctionator | **Yes, for prices** | Without its prices, no unbound item is offered |
 | Forever Leveling BiS | For soulbound gear (API version 6 or later) | Compares it with what you wear. Without it almost all soulbound gear is held |
-| Dejunk | Optional | What Dejunk calls junk is left to Dejunk |
-| Polestar | Optional | Holds items it says a quest still needs |
+| Polestar | Optional | Can sell gray junk and repair separately; AVB can also check its quest API |
+| Dejunk | Optional, not required with Polestar | When installed, items Dejunk calls junk are left to Dejunk |
 
-Dejunk's own exclusion lists cannot be read. Protect such items here too, with
-`/avb keep <item>`.
+AVB skips gray-quality junk; Polestar can sell it if its junk-selling option is
+enabled. Polestar's sales and repairs are separate from AVB's reviewed sales and
+use the same limited merchant buyback list. Configure and test Polestar's options
+before relying on them.
+
+If you use Dejunk instead, its own exclusion lists cannot be read by AVB.
+Protect such items here too, with `/avb keep <item>`.
 
 ## First use
 
@@ -106,11 +111,15 @@ read the list, and its size in WoW Forever has not been confirmed.
 
 ## What is not protected
 
-- **Materials for recipes you have not learned yet.** The craft guard only knows
-  the recipes this character has learned. If you are saving materials to level a
-  profession, use `/avb keep <item>`.
+- **Materials for recipes you have not learned yet.** If you are saving materials
+  to level a profession, use `/avb keep <item>`.
 - **Your other characters' needs**, if you never opened their profession windows
-  with this addon, and gear they could use.
+  with this addon or if you turn off **Include other characters' recipes** in
+  `/avb config` → **Crafting & lists**. The setting is on by default and applies
+  only to the character you are playing. `/avb craft alts off` does the same
+  without deleting scans. Materials only those characters use still need today's
+  price and must pass the tighter material limit. Gear other characters could
+  use is not protected by the craft guard.
 - **Recipe items.** They can be offered whether or not you have learned them.
 - **Gear you plan to wear later, or for another role.** Rows say when an item was
   not scored or may be an upgrade later. Read them.
@@ -129,7 +138,8 @@ The addon saves its data only on your computer, in `AuctionVendorBridgeDB`:
 - your settings, keep list and allow list;
 - for each character, under its character and realm name: professions, learned
   recipes and their materials, a short log of learned recipes, unticked items,
-  and the money, experience and skill levels it last saw.
+  the choice to count other characters' recipes, and the money, experience and
+  skill levels it last saw.
 
 It sends nothing: no network access, no addon messages, no chat to other players.
 The list of recent sales is forgotten at logout.
@@ -154,7 +164,8 @@ WTF/Account/<your account>/SavedVariables/AuctionVendorBridge.lua
 2. Replace the `Interface/AddOns/AuctionVendorBridge` folder with the older one.
 3. Put back the settings file you saved while using that version.
 
-Versions before 1.18.0 do not know the unticked items and drop them.
+Versions before 1.19.0 count all characters' recipes again. Versions before
+1.18.0 do not know the unticked items and drop them.
 
 ## Problems and contributions
 

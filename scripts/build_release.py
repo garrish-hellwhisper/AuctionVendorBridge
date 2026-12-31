@@ -29,7 +29,7 @@ NAME = "AuctionVendorBridge"
 TITLE = "Auction Vendor Bridge"
 FLAVOR = "forever"
 INTERFACE = "16001"
-STAMP = (2026, 12, 29, 0, 0, 0)  # fixed, so the same source always gives the same ZIP
+STAMP = (2026, 12, 31, 0, 0, 0)  # fixed, so the same source always gives the same ZIP
 VERSION = re.compile(r"(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})")
 SOURCE = re.compile(r"src/[A-Za-z][A-Za-z0-9]*\.lua")
 

@@ -89,7 +89,8 @@ recipes you have not learned yet are not protected: use `/avb keep`.
 
 | Command | Effect |
 | --- | --- |
-| `/avb craft status` | What is recorded, and what is missing |
+| `/avb craft status` | What is recorded, what is missing, and whose recipes count |
+| `/avb craft alts on\|off` | Include other characters' recipes when reviewing this character's items (default on). Does not delete scans |
 | `/avb craft none` | This character has no professions |
 | `/avb craft auto` | Detect professions (default) |
 | `/avb craft professions <names>` | Name the professions yourself |

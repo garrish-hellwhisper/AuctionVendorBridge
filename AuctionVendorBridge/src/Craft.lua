@@ -9,7 +9,9 @@
 --
 -- 1. Recorded reagents (account-wide). Every profession window scan records
 --    the reagents it can read. Those items are held in every mode unless they
---    are on the allow list. The record only grows.
+--    are on the allow list. The record only grows. A character can leave the
+--    other characters' recipes out (`/avb craft alts off`, "Other characters"
+--    below): what only they use then counts as outgrown, not as unrecorded.
 --
 -- 2. Coverage (per character). An item that is not a recorded reagent is
 --    released only when the character's learned recipes are all recorded:
@@ -1605,15 +1607,100 @@ local function sourceLabel(source)
   return ("%s on %s"):format(scan and scan.name or key or source, character or "?")
 end
 
+-- ============================================================================
+-- Other characters
+-- ============================================================================
+-- Every recorded character's recipes count for every character, unless this
+-- one opted out (ns.db.craftOwnOnly, 1.19.0). Then recipes and sources of
+-- characters that are certainly someone else are left out of Craft.Model.
+-- Saved scans, sources and recipes stay as they are.
+
+-- "Name" or "Name-Realm" as Api.CharacterKey makes it: returns the name and
+-- the realm (or nil), or nothing for any other text or a name still loading.
+local function splitCharacter(character)
+  if type(character) ~= "string" or character:find("[%c|]") then return nil end
+  local name, realm = character:match("^([^-]+)%-(.+)$")
+  name = name or character
+  if name == "" or name:find("[%s%p]") or name:lower() == "unknown" or name == UNKNOWNOBJECT then return nil end
+  -- Capitalization is not enough evidence that a saved character is someone else.
+  return name:lower(), realm and realm:lower() or nil
+end
+
+-- Whether `character` is certainly not `current`. The realm is not always
+-- available, so the same name with and without one may be the same character.
+local function isOther(character, current)
+  local name, realm = splitCharacter(character)
+  local ownName, ownRealm = splitCharacter(current)
+  if not name or not ownName then return false end
+  return name ~= ownName or (realm ~= nil and ownRealm ~= nil and realm ~= ownRealm)
+end
+
+--- Whether other characters' recipes count for this character: true unless it
+--- opted out and can be named.
+function Craft.AltsIncluded()
+  local current = ns.Api.CharacterKey()
+  return not (splitCharacter(current) and ns.db.craftOwnOnly[current] == true)
+end
+
+--- Counts (or, with false, leaves out) other characters' recipes for this
+--- character only. Returns true, or nil and why it cannot.
+function Craft.SetAlts(on)
+  if ns.Seller.IsBusy() then return nil, "a sale is running" end
+  local current = ns.Api.CharacterKey()
+  if not splitCharacter(current) then return nil, "this character's name is unreadable" end
+  ns.db.craftOwnOnly[current] = not on or nil
+  return true
+end
+
+--- The characters left out for this one, as a set, and a list of those that
+--- still count because they may be this character or cannot be identified. One
+--- without any saved recipe data (a damaged record) is in neither, so whatever
+--- names it stays unconfirmed.
+function Craft.LeftOut()
+  local left, unclear = {}, {}
+  if Craft.AltsIncluded() then return left, unclear end
+  local current = ns.Api.CharacterKey()
+  for character, record in pairs(ns.db.craft) do
+    if character ~= current then
+      if not isOther(character, current) then
+        unclear[#unclear + 1] = character
+      elseif next(record.scans) or record.auto or ns.db.craftLearned[character] then
+        left[character] = true
+      end
+    end
+  end
+  table.sort(unclear)
+  return left, unclear
+end
+
+--- Whose recipes count, in words, for the status texts.
+function Craft.ScopeText()
+  if Craft.AltsIncluded() then return "this character's and all other recorded characters'" end
+  local left, unclear = Craft.LeftOut()
+  local names = sortedKeys(left)
+  local shown = table.concat(names, ", ", 1, math.min(#names, 5))
+  return "this character's only; left out: " .. (#names > 0 and shown or "none recorded")
+    .. (#names > 5 and (" and %d more"):format(#names - 5) or "")
+    .. (#unclear > 0 and ("; still counted, may be this character: " .. table.concat(unclear, ", ")) or "")
+end
+
 local function trustedScan(scan)
   return type(scan) == "table" and scan.complete == true and not scan.stale and scan.version == Craft.SCAN_VERSION
     and type(scan.graph) == "table"
 end
 
---- The account-wide material model from every character's trusted scans:
---- `trusted[source]`, `needed[item] = { label, via, uncertain }` (what active
---- or uncertain recipes use, followed from each output item to its inputs
---- across professions and characters, cycle-safe) and `grayUse[item][label]`.
+-- Marks every material a character's saved recipes use, current or not.
+local function noteUses(record, uses)
+  for _, scan in pairs(record.scans) do
+    for _, entry in ipairs(scan.graph or {}) do
+      for _, id in ipairs(entry.r) do uses[id] = true end
+    end
+  end
+  for _, entry in ipairs(record.auto or {}) do
+    for _, id in ipairs(entry.i) do uses[id] = true end
+  end
+end
+
 -- Whether a skill rank is at least the one a scan's tiers were read at.
 local function rankHolds(rank, scanned)
   return type(rank) == "table" and type(scanned) == "table" and type(rank.b) == "number"
@@ -1634,16 +1721,30 @@ local function grayHolds(character, key, record, scan, current, live)
   return live ~= nil and rankHolds(live[key], scan.rank)
 end
 
-function Craft.Model()
+--- The material model from the trusted scans of every character that counts
+--- (Craft.LeftOut; all of them with `everyone`):
+--- `trusted[source]`, `needed[item] = { label, via, uncertain }` (what active
+--- or uncertain recipes use, followed from each output item to its inputs
+--- across professions and characters, cycle-safe) and `grayUse[item][label]`.
+--- `altUse[item]`: characters left out use it, by any record of theirs.
+function Craft.Model(everyone)
   local trusted, producers, needed, grayUse, queue = {}, {}, {}, {}, {}
   local current = ns.Api.CharacterKey()
   -- A character with a learned recipe no scan has listed yet: none of its
   -- scans count (the recipe may use any material).
   local waiting = {}
-  for character in pairs(ns.db.craft) do waiting[character] = #Craft.Learned(character) > 0 end
+  local left, counted, altUse = everyone and {} or Craft.LeftOut(), {}, {}
+  for character, record in pairs(ns.db.craft) do
+    if left[character] then
+      noteUses(record, altUse)
+    else
+      counted[character] = record
+    end
+  end
+  for character in pairs(counted) do waiting[character] = #Craft.Learned(character) > 0 end
   local okRanks, live = pcall(Craft.Ranks)
   if not okRanks then live = nil end
-  for character, record in pairs(ns.db.craft) do
+  for character, record in pairs(counted) do
     for key, scan in pairs(type(record) == "table" and record.scans or {}) do
       if trustedScan(scan) and not waiting[character] then
         local label = ("%s on %s"):format(scan.name, character)
@@ -1698,7 +1799,16 @@ function Craft.Model()
   for id in pairs(ns.db.reagents) do
     local missing = {}
     for source in pairs(ns.db.reagentSources[id] or { legacy = true }) do
-      if not trusted[source] then missing[#missing + 1] = sourceLabel(source) end
+      local character = source:match("^([^|]+)|[^|]+$")
+      local key = character and source:sub(#character + 2)
+      -- A malformed profession suffix is not positive evidence of alt provenance.
+      if key and (key ~= professionKey(key) or key == "unknown" or key:find("%c")
+        or not key:find("[^%s%p%d]")) then character = nil end
+      if character and left[character] then
+        altUse[id] = true
+      elseif not trusted[source] then
+        missing[#missing + 1] = sourceLabel(source)
+      end
     end
     if #missing > 0 then
       table.sort(missing)
@@ -1719,7 +1829,7 @@ function Craft.Model()
       end
     end
   end
-  return { trusted = trusted, needed = needed, grayUse = grayUse, unconfirmed = unconfirmed }
+  return { trusted = trusted, needed = needed, grayUse = grayUse, unconfirmed = unconfirmed, altUse = altUse }
 end
 
 --- The tier of a recorded crafting material, or nil when the item is not a
@@ -1727,7 +1837,8 @@ end
 function Craft.Classify(itemID, model)
   model = model or Craft.Model()
   -- Trusted scans decide first, recorded or not (a prune never hides them).
-  if not ns.db.reagents[itemID] and not model.needed[itemID] and not model.grayUse[itemID] then return nil end
+  if not ns.db.reagents[itemID] and not model.needed[itemID] and not model.grayUse[itemID]
+    and not model.altUse[itemID] then return nil end
   -- An unconfirmed source must remain held even when another trusted recipe
   -- also uses the item: the optional active-material limit cannot override it.
   if model.unconfirmed[itemID] then
@@ -1756,10 +1867,11 @@ function Craft.Classify(itemID, model)
     return { tier = "active", reason = ("%s %s from a recipe using it"):format(need.label, what) }
   end
   local uses = sortedKeys(model.grayUse[itemID] or {})
+  local alts = model.altUse[itemID] and "; other characters' recipes for it are not counted (/avb craft alts)" or ""
   if #uses > 0 then
-    return { tier = "outgrown", reason = "only gray recipes use it: " .. table.concat(uses, ", ") }
+    return { tier = "outgrown", reason = "only gray recipes use it: " .. table.concat(uses, ", ") .. alts }
   end
-  return { tier = "outgrown", reason = "no current recipe uses it" }
+  return { tier = "outgrown", reason = "no current recipe uses it" .. alts }
 end
 
 --- Counts recorded materials by tier.
@@ -1778,7 +1890,7 @@ end
 --- recorded reagent. Without `apply`, only reports. Returns a summary.
 function Craft.Prune(apply)
   local summary = { dropped = {}, kept = 0, unscanned = {} }
-  local model = Craft.Model()
+  local model = Craft.Model(true) -- it is about every character's data
   for id in pairs(ns.db.reagents) do
     local sources = ns.db.reagentSources[id] or { legacy = true }
     local keep = {}

@@ -785,6 +785,14 @@ local function buildCrafting(tab)
     return ("Recorded materials: %d active, %d outgrown, %d unconfirmed."):format(counts.active, counts.outgrown,
       counts.unconfirmed)
   end, 2)
+  check(tab, "Include other characters' recipes (for this character only)",
+    function() return ns.Craft.AltsIncluded() end, function(on)
+      if on then return run("craft alts on") end
+      Page.Refresh()
+      askConfirm("Count only this character's recipes? Materials that only your other characters use can then be "
+        .. "listed, within the material limit. Their scans are kept.", "craft alts off")
+    end, { under = function() return db().craftGuard end })
+  dynamic(tab, function() return "Recipes counted: " .. ns.Craft.ScopeText() .. "." end, 4)
   check(tab, "Let outgrown materials sell within the material limit (Advanced tab)",
     function() return db().materialSell end, function(on) run(on and "material on" or "material off") end,
     { under = function() return db().craftGuard end })

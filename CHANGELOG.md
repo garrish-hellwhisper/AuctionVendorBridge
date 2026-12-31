@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.19.0] - 2026-12-31
+
+- Added **Include other characters' recipes** under **Crafting & lists**. It is
+  on by default. Turn it off for one character with `/avb craft alts off`.
+- Turning it off keeps the current character's recipe protection and all saved
+  scans. Materials only other characters use still need today's price and are
+  subject to the tighter outgrown-material limit. Unclear sources still hold.
+- Any change invalidates an open sale review. Every batch still requires
+  confirmation. `/avb why <item>` explains which recipes count.
+- Tested in a simulated client. WoW Forever and WowUp were not tested live.
+
 ## [1.18.0] - 2026-12-29
 
 The first public release. Tested in a simulated game client only, not yet in the

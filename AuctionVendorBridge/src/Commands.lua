@@ -52,6 +52,8 @@ local HELP = {
   "/avb recipes on|off - consider profession recipes, unlearned too, when cheap to buy back",
   "/avb craft status | auto | professions <names> | none | scan | forget <name> | learned | prune [confirm] | reset"
     .. " | on | off - craft guard",
+  "/avb craft alts on|off - for this character only: count other characters' recorded recipes (default) or only "
+    .. "its own; materials only they use then sell within the material limit",
   "/avb material - crafting material tiers (active, outgrown, unconfirmed) and the material limit",
   "/avb material on|off - let outgrown materials sell (within the material limit) or hold them all",
   "/avb material limit <percent> | floor <amount> | ceiling <amount> - the outgrown material limit "
@@ -153,6 +155,7 @@ function Commands.Status()
   local covered, why = ns.Craft.Coverage()
   ns.print(("Craft guard: %s; this character %s"):format(db.craftGuard and "on" or "off",
     covered and "learned recipes recorded" or ("learned recipes not all recorded (" .. why .. ")")))
+  ns.print("Recipes counted: " .. ns.Craft.ScopeText() .. ".")
   local counts = ns.Craft.TierCounts()
   ns.print(("Materials: %d active (%s), %d outgrown (%s), %d unconfirmed (held)."):format(counts.active,
     db.materialActiveHold and "held" or ("up to " .. ns.formatMoney(db.materialActiveCopper)), counts.outgrown,
@@ -213,6 +216,7 @@ function Commands.Why(rest)
   local class = ns.Craft.Classify(found.itemID, model)
   ns.print("  crafting material: " .. (class and (class.tier .. " - " .. class.reason) or "not a recorded material")
     .. (ns.db.allow[found.itemID] and " (on the allow list: tiers skipped)" or ""))
+  if class then ns.print("  recipes counted: " .. ns.Craft.ScopeText()) end
   local polestarNeeded, polestarWhy, polestarState = ns.Polestar.IsItemNeeded(found.itemID)
   ns.print("  Polestar: " .. (polestarNeeded == true and "a quest still needs it" or polestarNeeded == false
     and "not known to be needed (not a guarantee)" or (tostring(polestarState) .. " - " .. tostring(polestarWhy))))
@@ -260,6 +264,7 @@ local function craftStatus()
     or ("learned recipes not all recorded (" .. why .. "), so in-scope items are held unless allowed")))
   ns.print("  Only recipes learned now are known. Supplies for recipes you plan to learn (leveling a profession) "
     .. "are NOT protected: put them on the keep list.")
+  ns.print("  recipes counted: " .. ns.Craft.ScopeText())
   local identity, identityProblem = ns.Craft.Identity()
   if not identity then
     ns.print("  professions: unreadable (" .. identityProblem .. ")")
@@ -360,6 +365,19 @@ function Commands.Craft(rest)
   elseif sub == "on" or sub == "off" then
     db.craftGuard = sub == "on"
     ns.print("Craft guard " .. sub .. ".")
+  elseif sub == "alts" then
+    local word = args:lower()
+    if word == "on" or word == "off" then
+      local set, why = ns.Craft.SetAlts(word == "on")
+      if not set then return ns.print("Nothing changed: " .. why .. ".") end
+    elseif word ~= "" then
+      return ns.print("Usage: /avb craft alts on|off")
+    end
+    ns.print("Recipes counted: " .. ns.Craft.ScopeText() .. ".")
+    if word == "off" then
+      ns.print("Materials only other characters use can now be listed, within the material limit and with today's "
+        .. "price. Saved scans are kept. Use /avb keep for what they need.")
+    end
   elseif sub == "none" then
     local character = ns.Craft.Declare(nil)
     if not character then return ns.print("Character name unavailable.") end
@@ -440,7 +458,7 @@ function Commands.Craft(rest)
     for _, line in ipairs(ns.Book.Probe()) do ns.print("  " .. line) end
   else
     ns.print("Usage: /avb craft status | auto | professions <names> | none | scan | forget <name> | learned | probe | "
-      .. "spell <ID> | prune [confirm] | reset | on | off")
+      .. "spell <ID> | alts on|off | prune [confirm] | reset | on | off")
   end
 end
 

@@ -11,7 +11,7 @@ local ADDON_NAME, ns = ...
 ns = ns or {}
 
 ns.NAME = ADDON_NAME or "AuctionVendorBridge"
-ns.VERSION = "1.18.0"
+ns.VERSION = "1.19.0"
 ns.SHORT = "AVB"
 
 -- Identifies this addon to Auctionator.API.v1 (every v1 call takes a caller ID).
@@ -162,6 +162,9 @@ ns.DEFAULTS = {
   -- learned recipes are not all recorded (see Craft.lua). It cannot know
   -- supplies for recipes not learned yet: use the keep list for those.
   craftGuard = true,
+  -- Per character: { [character] = true } where other characters' recipes are
+  -- left out (Craft.LeftOut). Missing means they count, as before 1.19.0.
+  craftOwnOnly = {},
   keep = {},
   allow = {},
   -- Per character: { [itemID] = name or true }, unticked in a review
@@ -586,6 +589,10 @@ function ns.normalizeDb(saved)
   end
 
   if saved.craftGuard == false then db.craftGuard = false else db.craftGuard = true end
+  db.craftOwnOnly = {}
+  for character, own in pairs(type(saved.craftOwnOnly) == "table" and saved.craftOwnOnly or {}) do
+    if type(character) == "string" and character ~= "" and own == true then db.craftOwnOnly[character] = true end
+  end
   db.verbose = saved.verbose == true
   db.sellFood = saved.sellFood == true
   db.manaPotions = {}
