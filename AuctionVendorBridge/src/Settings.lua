@@ -546,11 +546,14 @@ local function buildGeneral(tab)
   dynamic(tab, function()
     local api, problem = ns.Pricing.GetApi()
     if not api then return "Prices: " .. tostring(problem) .. ", so nothing that needs an AH price can sell." end
-    local days = db().maxAgeDays
-    if days == 0 then return "Prices: only from today's scan day." end
-    return ("Prices: up to %s old for ordinary goods. Gear, recipes and recorded materials always need today's scan "
-      .. "day."):format(ns.count(days, "scan day"))
-  end, 4)
+    local days, gearDays = db().maxAgeDays, db().sellGear and db().gearAgeDays or nil
+    local history = gearDays and not ns.Rules.NoGearHistory()
+    if days == 0 and (gearDays or 0) == 0 then return "Prices: only from today's scan day." end
+    local function age(n) return n == 0 and "today's scan day" or ("up to %s old"):format(ns.count(n, "scan day")) end
+    return ("Prices: ordinary goods %s%s. Recipes, random-suffix gear and recorded materials need today's "
+      .. "scan day.%s"):format(age(days), gearDays and ("; plain gear " .. age(gearDays)) or "",
+      history and " Gear last seen earlier may use its price history." or "")
+  end, 5)
   dynamic(tab, function()
     return ("One Yes sells at most %s (soulbound: %d). Buyback holds only %d items, shared with every other sale.")
       :format(ns.count(db().maxSalesPerVisit, "stack"), math.min(db().soulboundPerVisit, db().maxSalesPerVisit),
@@ -671,11 +674,20 @@ local function buildGear(tab)
   dynamic(tab, uncommonNote, 3)
 
   header(tab, "Gear you could auction")
-  check(tab, "Plain armor and weapons (today's price; enchanted and other variants, sets, bound and unknown "
+  check(tab, "Plain armor and weapons (price age below; enchanted and other variants, sets, bound and unknown "
     .. "held; untested live)",
     function() return db().sellGear end, function(on) run(on and "gear on" or "gear off") end)
-  check(tab, "Random-suffix armor and weapons too (priced only by that suffix's own Auctionator key; unclear: "
-    .. "held)",
+  numberField(tab, "Plain gear price age, scan days", "gearAgeDays", "gear age", gearOn)
+  text(tab, { text = "0 is today's scan day. The review marks older prices, e.g. [1d]. The general price age "
+    .. "(Advanced tab) does not apply. Gear that is also a recorded material always needs today's." })
+  check(tab, "Older gear prices: use Auctionator's price history (marked [HIST])",
+    function() return db().gearHistory end, function(on) run(on and "gear history on" or "gear history off") end,
+    { under = function() return db().sellGear and db().gearAgeDays > 0 end })
+  text(tab, { text = "For gear last seen before its limit: the higher of its last price and an average that favors "
+    .. "recent scan days. Needs 3 or more scan days of that same item or suffix, recent enough. Price age 0 turns "
+    .. "this off: only today's prices count." })
+  check(tab, "Random-suffix armor and weapons too (today's price or price history, only by that suffix's own "
+    .. "Auctionator key; unclear: held)",
     function() return db().gearSuffix end, function(on) run(on and "gear suffix on" or "gear suffix off") end, gearOn)
 
   header(tab, "Soulbound gear (vendor price only)")
@@ -913,9 +925,9 @@ end
 local function buildAdvanced(tab)
   local db = function() return ns.db end
   header(tab, "Prices and batches")
-  numberField(tab, "Price age, scan days", "maxAgeDays", "set age")
-  text(tab, { text = "0 is today's scan day. Older prices are for ordinary goods only, and the review marks them, "
-    .. "e.g. [3d]. Gear, recipes and recorded materials always need today's." })
+  numberField(tab, "Price age, ordinary goods, scan days", "maxAgeDays", "set age")
+  text(tab, { text = "0 is today's scan day. The review marks older prices, e.g. [3d]. Plain gear has its own price "
+    .. "age and price history (Gear tab). Recipes and recorded materials always need today's." })
   numberField(tab, "Bait floor, % of vendor price", "baitFloorPercent", "set bait")
   numberField(tab, "Stacks per confirmed batch", "maxSalesPerVisit", "set max")
   text(tab, { text = ("Each batch needs its own review and Yes. Buyback keeps only the last %d items sold, by "

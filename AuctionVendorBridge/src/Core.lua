@@ -11,7 +11,7 @@ local ADDON_NAME, ns = ...
 ns = ns or {}
 
 ns.NAME = ADDON_NAME or "AuctionVendorBridge"
-ns.VERSION = "1.20.0"
+ns.VERSION = "1.22.0"
 ns.SHORT = "AVB"
 
 -- Identifies this addon to Auctionator.API.v1 (every v1 call takes a caller ID).
@@ -55,6 +55,7 @@ ns.CATEGORY_KEYS = { tradegoods = true, reagent = true, misc = true }
 
 ns.LIMITS = {
   maxAgeDays = { 0, 7 },
+  gearAgeDays = { 0, 7 },
   -- Per-stack sacrifice limit settings (copper unless noted).
   cashBasisPoints = { 1, 1000 }, -- 0.01% to 10% of carried money
   levelCopper = { 1, 1000 },     -- 1c to 10s per character level
@@ -79,12 +80,22 @@ ns.LIMITS = {
 -- What a missing or invalid value in saved data means, and what the reset
 -- commands restore. Never widen these: an older profile that lacks a key must
 -- not start offering more. A first install starts from NEW_PROFILE instead.
+-- gearAgeDays (1.21.0) and gearHistory (1.22.0) are the only exceptions, both
+-- decided by the owner.
 ns.DEFAULTS = {
   schema = ns.SCHEMA,
   mode = "preview",
   -- Auctionator ages are whole scan-day buckets. 0 means "seen in the current
   -- scan-day bucket", which can still be close to 24 hours old.
   maxAgeDays = 0,
+  -- With sellGear: the same kind of age for plain unbound armor and weapons
+  -- only, whatever maxAgeDays is (Rules.GearAgeLimit). Until 1.21.0 it was 0;
+  -- the owner chose 2 for new and existing profiles alike.
+  gearAgeDays = 2,
+  -- With sellGear and gearAgeDays above 0: unbound gear whose latest quote is
+  -- older than its limit may be judged on Auctionator's price history for that
+  -- same key instead (Pricing.History).
+  gearHistory = true,
   -- Sell a stack when max(0, (unitNet - unitVendor) * count) <= the limit.
   -- "cash": cashBasisPoints/10000 of carried money; "level": levelCopper per
   -- level; both kept within thresholdMin..thresholdMax. "fixed": fixedCopper.
@@ -157,7 +168,8 @@ ns.DEFAULTS = {
   -- Ask Polestar.API.IsItemNeeded (v1) when Polestar is loaded.
   polestar = true,
   -- Hold when the auction price is below this percentage of the vendor price
-  -- (possible 1c or bait listing). 1c listings are always held.
+  -- (possible 1c or bait listing). 1c listings are held too, except when the
+  -- merchant pays exactly 1c as well (Rules.Evaluate).
   baitFloorPercent = 50,
   maxSalesPerVisit = 10,
   qualities = { [1] = true },
@@ -548,6 +560,13 @@ local function sanitizeNumber(value, key)
   return ns.clamp(n, limits[1], limits[2])
 end
 
+-- As sanitizeNumber, but a number out of range is damage, not a wish for the
+-- nearest end: a broken value never becomes the widest limit.
+local function sanitizeInRange(value, key)
+  local n = ns.toInteger(value)
+  return n and n >= ns.LIMITS[key][1] and n <= ns.LIMITS[key][2] and n or ns.DEFAULTS[key]
+end
+
 --- Returns a valid settings table built from `saved`, which may be missing,
 --- partial, from an older schema or corrupt. Unknown keys are dropped. Only
 --- no saved data at all (nil) is a new profile; an empty or corrupt one gets
@@ -563,6 +582,9 @@ function ns.normalizeDb(saved)
   db.schema = ns.SCHEMA
   db.mode = ns.MODES[saved.mode] and saved.mode or d.mode
   db.maxAgeDays = sanitizeNumber(saved.maxAgeDays, "maxAgeDays")
+  db.gearAgeDays = sanitizeInRange(saved.gearAgeDays, "gearAgeDays")
+  -- Missing means on; a broken value means off.
+  db.gearHistory = saved.gearHistory == nil or saved.gearHistory == true
   db.thresholdMode = ns.THRESHOLD_MODES[saved.thresholdMode] and saved.thresholdMode or d.thresholdMode
   for _, key in ipairs({ "cashBasisPoints", "levelCopper", "fixedCopper", "thresholdMin", "thresholdMax",
     "relativePercent", "materialPercent", "materialFloor", "materialCeiling", "materialActiveCopper" }) do

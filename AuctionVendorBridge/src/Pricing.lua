@@ -16,6 +16,10 @@
 -- Ages are whole scan-day buckets (days since Auctionator's SCAN_DAY_0), not
 -- hours: age 0 means "seen in the current bucket" and can be almost a day old.
 -- Anything else is "unknown" and the item is held.
+--
+-- Gear whose quote passes all that but is too old may be judged on a
+-- conservative estimate from the same key's earlier scan days instead
+-- (Pricing.History, 1.22.0; Rules.lua decides when).
 
 local _, ns = ...
 
@@ -214,6 +218,128 @@ function Pricing.SuffixLookup(itemID, link, maxAgeDays)
   result.ok = true
   result.price = validPrice(price)
   result.age = age
+  result.net = Pricing.Net(result.price)
+  return result
+end
+
+-- ============================================================================
+-- Price history (1.22.0)
+-- ============================================================================
+
+-- Each scan day counts 2^(-age / HALF_LIFE), so a price 7 scan days old counts
+-- half as much as today's. Dividing by the total weight hides how old the days
+-- are, so the total must reach MIN_WEIGHT as well, over at least MIN_DAYS days.
+Pricing.HISTORY = {
+  HALF_LIFE = 7,
+  WINDOW = 30,      -- scan days looked at, today's included
+  MIN_DAYS = 3,
+  MIN_WEIGHT = 1.5,
+  MAX_ROWS = 400,   -- more than this is refused, not cut short
+}
+
+-- Today's scan day by Auctionator's own rule (Source/Database/Mixin.lua,
+-- GetScanDay), or nil.
+local function scanDay()
+  local constants = Auctionator.Constants
+  local zero = type(constants) == "table" and ns.toInteger(constants.SCAN_DAY_0)
+  local now = type(time) == "function" and ns.toInteger(time())
+  return zero and now and math.floor((now - zero) / 86400) or nil
+end
+
+--- The recency-weighted mean of `samples` ({ age, price } each), rounded up to
+--- whole copper, and the total weight.
+function Pricing.Weigh(samples)
+  local sum, weight, highest = 0, 0, 0
+  for _, s in ipairs(samples) do
+    local w = 2 ^ (-s.age / Pricing.HISTORY.HALF_LIFE)
+    sum, weight, highest = sum + w * s.price, weight + w, math.max(highest, s.price)
+  end
+  -- A mean never exceeds its highest price; floating-point dust could.
+  return math.min(math.ceil(sum / weight), highest), weight
+end
+
+-- Fills `result` from the key's history. Returns nil, or a code and a reason.
+-- Every row must be valid, in the window or not: one that cannot be read or
+-- dated leaves the whole history in doubt.
+local function readHistory(result)
+  local key, price, age, H = result.key, result.last, result.age, Pricing.HISTORY
+  local database = Auctionator.Database
+  if type(database) ~= "table" or type(database.GetPriceHistory) ~= "function"
+    or type(database.GetPrice) ~= "function" or type(database.GetPriceAge) ~= "function" then
+    return "history-missing", "Auctionator's price history cannot be read in this version"
+  end
+  local today = scanDay()
+  if not today then return "history-missing", "Auctionator's scan-day clock cannot be read in this version" end
+  if database:GetPrice(key) ~= price or database:GetPriceAge(key) ~= age then
+    return "history-mismatch", "the latest price or age is not this key's"
+  end
+  local rows = database:GetPriceHistory(key)
+  if type(rows) ~= "table" then return "history-unreadable", "the price history is not a list" end
+  local total = 0
+  for _ in pairs(rows) do
+    total = total + 1
+    if total > H.MAX_ROWS then return "history-unreadable", ("more than %d scan days saved"):format(H.MAX_ROWS) end
+  end
+  local days, seen, newest = {}, {}, nil
+  -- Auctionator sorts days as text, so the order is not relied on.
+  for i = 1, total do
+    local row = rows[i]
+    local day = type(row) == "table" and type(row.rawDay) == "string" and row.rawDay:match("^[1-9]%d*$")
+    day = day and tonumber(day)
+    local low, high = validPrice(day and row.minSeen), validPrice(day and row.maxSeen)
+    if not low or not high or low > high then
+      return "history-unreadable", "a saved scan day has no valid date or price"
+    end
+    if day > today then return "history-unreadable", "a saved scan day is in the future" end
+    if seen[day] then return "history-unreadable", "a scan day is saved twice" end
+    seen[day] = true
+    local entry = { day = day, age = today - day, price = low, high = high }
+    if not newest or day > newest.day then newest = entry end
+    if entry.age < H.WINDOW then days[#days + 1] = entry end
+  end
+  if newest and (newest.age ~= age or price < newest.price or price > newest.high) then
+    return "history-mismatch", "its newest scan day does not match the latest price and age"
+  end
+  result.days = #days
+  if #days < H.MIN_DAYS then
+    return "history-sparse", ("only %s with a price in the last %d, needs %d"):format(
+      ns.count(#days, "scan day"), H.WINDOW, H.MIN_DAYS)
+  end
+  table.sort(days, function(a, b) return a.day > b.day end)
+  result.estimate, result.weight = Pricing.Weigh(days)
+  if result.weight < H.MIN_WEIGHT then
+    return "history-old", ("its %d scan days are too old: recency weight %s, needs %s"):format(#days,
+      Pricing.WeightText(result.weight), Pricing.WeightText(H.MIN_WEIGHT))
+  end
+  local parts = { key, price, age, today }
+  for _, d in ipairs(days) do parts[#parts + 1] = d.day .. ":" .. d.price .. ":" .. d.high end
+  result.id = table.concat(parts, "|")
+end
+
+--- A recency weight as text, never rounded up to a limit it misses.
+function Pricing.WeightText(weight)
+  return ("%.2f"):format(math.floor(weight * 100) / 100)
+end
+
+--- An estimate for a key whose accepted latest quote (`price`, `age`) is too
+--- old, from Auctionator's saved lowest price of each scan day for that same
+--- key. Those are listings seen in scans, not sales; how many were listed is
+--- not used. Auctionator.Database:GetPriceHistory is internal to Auctionator,
+--- so it is guarded and only read.
+--- Returns a table: `ok`, `price` (the higher of the latest price and the
+--- weighted mean) and `net`, or `code` and `detail`; with them `key`, `last`,
+--- `age`, and when known `days`, `weight`, `estimate`. `id` names every input,
+--- so an equal `id` means nothing at all changed.
+function Pricing.History(key, price, age)
+  local result = { ok = false, key = key, last = price, age = age }
+  local read, code, detail = pcall(readHistory, result)
+  if not read then code, detail = "history-unreadable", "Auctionator's price history could not be read" end
+  if code then
+    result.code, result.detail = code, detail
+    return result
+  end
+  result.ok = true
+  result.price = math.max(price, result.estimate)
   result.net = Pricing.Net(result.price)
   return result
 end

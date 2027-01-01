@@ -101,7 +101,7 @@ Rules.LABELS = {
     .. "its price cannot be matched",
   ["equipment-set"] = "in an equipment set",
   ["equipment-set-unknown"] = "cannot tell whether it is in an equipment set",
-  ["gear-stale"] = "gear needs a price from today's scan day",
+  ["gear-stale"] = "gear price is too old",
   ["soulbound-no-provider"] = "soulbound gear needs Forever Leveling BiS (API version 6 or later)",
   ["soulbound-unknown"] = "soulbound gear comparison could not be confirmed",
   ["soulbound-pending"] = "soulbound gear comparison is still loading",
@@ -352,33 +352,53 @@ function Rules.Evaluate(item, opts)
     return verdict(v, "sell", "sell", detail)
   end
 
+  -- Gear has age limits of its own, checked next, instead of the general one.
   local price
   if v.gearExtra and v.gearExtra.suffix then
     -- Only Auctionator's own key for this suffix; never the item-ID price.
-    price = ns.Pricing.SuffixLookup(item.itemID, item.link, db.maxAgeDays)
+    price = ns.Pricing.SuffixLookup(item.itemID, item.link, math.huge)
     v.priceKey = price.key
   else
-    price = ns.Pricing.Lookup(item.itemID, item.link, db.maxAgeDays)
+    price = ns.Pricing.Lookup(item.itemID, item.link, v.gear and math.huge or db.maxAgeDays)
   end
   v.price = price
   if not price.ok then return verdict(v, "hold", price.code, price.detail) end
-  -- Gear and recipe prices move with every listing: only today's scan day
-  -- counts (still a scan-day price, not proof of what is listed now).
-  if v.gear and price.age ~= 0 then
-    return verdict(v, "hold", "gear-stale", ("last seen %d scan day(s) ago"):format(price.age))
+  if v.gear then
+    local ageLimit, rule, noHistory = Rules.GearAgeLimit(v, opts and opts.craftModel)
+    if price.age > ageLimit then
+      -- Too old by itself. Enough recent scan days of the same key may still
+      -- give a careful estimate; a quote within its limit never gets here.
+      if not noHistory then
+        v.history = ns.Pricing.History(price.key or tostring(item.itemID), price.price, price.age)
+        noHistory = v.history.detail
+      end
+      if noHistory then
+        return verdict(v, "hold", "gear-stale", ("last seen %s ago; %s; price history: %s"):format(
+          ns.count(price.age, "scan day"), rule, noHistory))
+      end
+      -- What a confirmation is bound to: the limit and every history input.
+      v.historyId = ageLimit .. "|" .. v.history.id
+    end
   end
+  local history = v.history
+  -- Recipe prices move with every listing: only today's scan day counts (still
+  -- a scan-day price, not proof of what is listed now).
   if v.recipe and price.age ~= 0 then
     return verdict(v, "hold", "recipe-stale", ("last seen %d scan day(s) ago"):format(price.age))
   end
 
-  v.unitAuction = price.price
-  v.unitNet = price.net
+  v.unitAuction = history and history.price or price.price
+  v.unitNet = history and history.net or price.net
   -- Shown wherever the stack is offered; 0 is the current scan day.
   v.priceAge = price.age
 
   -- A 1c listing, or one far below what a merchant pays, is more likely bait
-  -- or a mistake than a market price.
-  if price.price <= 1 or price.price * 100 < info.sellPrice * db.baitFloorPercent then
+  -- or a mistake than a market price. With a history too, this looks at the
+  -- latest price: an estimate is never below it. One exception: a quote of 1c,
+  -- itself within its age limit, for an item a merchant also buys at exactly 1c.
+  -- No lower price exists there, so 1c is no sign of bait (1.22.0).
+  local parity = not history and price.price == 1 and info.sellPrice == 1
+  if not parity and (price.price <= 1 or price.price * 100 < info.sellPrice * db.baitFloorPercent) then
     return verdict(v, "hold", "bait", ("auction %s vs vendor %s"):format(
       ns.formatMoney(price.price), ns.formatMoney(info.sellPrice)))
   end
@@ -387,13 +407,14 @@ function Rules.Evaluate(item, opts)
   -- whole stack gives up by being vendored must be within the current limit.
   local limit, limitProblem = ns.Threshold.Effective(opts and opts.limitCap)
   if not limit then return verdict(v, "hold", "limit-unknown", limitProblem) end
-  local sells, delta, why = ns.Threshold.Judge(limit, price.net, info.sellPrice, item.count)
+  local sells, delta, why = ns.Threshold.Judge(limit, v.unitNet, info.sellPrice, item.count)
   v.delta, v.limit = delta, limit
   local detail = ("gives up %s of AH net for x%d: net %s vs vendor %s each; limit %s, %s"):format(
-    ns.formatMoney(delta), item.count, ns.formatMoney(price.net), ns.formatMoney(info.sellPrice),
+    ns.formatMoney(delta), item.count, ns.formatMoney(v.unitNet), ns.formatMoney(info.sellPrice),
     ns.formatMoney(limit.copper), limit.mode) .. Rules.GearNotes(v.gearExtra, v.priceKey)
     .. (v.manaPotion and "; mana potion: restores mana only" or "")
-    .. (price.age > 0 and ("; OLDER PRICE: last seen %s ago"):format(ns.count(price.age, "scan day")) or "")
+    .. (history and Rules.HistoryNote(history)
+      or price.age > 0 and ("; OLDER PRICE: last seen %s ago"):format(ns.count(price.age, "scan day")) or "")
   -- A recipe also needs its buy-back loss (the full AH price you would pay
   -- for another, minus the vendor price, x count) within the per-stack limit.
   if sells and v.recipe then
@@ -432,6 +453,40 @@ function Rules.Evaluate(item, opts)
     return verdict(v, "hold", "relative-limit", detail .. (", relative cap %d%%"):format(db.relativePercent))
   end
   return verdict(v, "hold", "auction-better", detail)
+end
+
+--- The oldest quote, in scan days, that the unbound gear of verdict `v` may
+--- sell at, the rule as text, and why price history may not stand in for an
+--- older quote (nil when it may). Only plain gear has the adjustable limit. A
+--- random suffix needs a quote from today's scan day, or its own history. Gear
+--- that is also a recorded crafting material (also with the craft guard off or
+--- on the allow list) always needs today's.
+function Rules.GearAgeLimit(v, model)
+  if v.material or ns.Craft.Classify(v.item.itemID, model) then
+    return 0, "gear that is also a recorded crafting material always needs a price from today's scan day",
+      "never used for recorded materials"
+  end
+  local days = ns.db.gearAgeDays
+  local noHistory = Rules.NoGearHistory()
+  if v.gearExtra and v.gearExtra.suffix then
+    return 0, "the random-suffix gear limit is today's scan day", noHistory
+  end
+  return days, ("the plain gear limit is %s (/avb gear age 0-7)"):format(
+    days == 0 and "today's scan day" or ns.count(days, "scan day")), noHistory
+end
+
+--- Why no gear may use price history, or nil when it may. A gear price age of
+--- 0 asks for today's prices only, so it turns history off too.
+function Rules.NoGearHistory()
+  if ns.db.gearAgeDays == 0 then return "not used while the gear price age is 0 (/avb gear age)" end
+  if not ns.db.gearHistory then return "off (/avb gear history on)" end
+end
+
+--- The review note of a price estimated from history, starting with "; ".
+function Rules.HistoryNote(history)
+  return ("; HISTORY PRICE, not a current one: last %s, seen %s ago; weighted %s over %s; judged at the higher, %s")
+    :format(ns.formatMoney(history.last), ns.count(history.age, "scan day"), ns.formatMoney(history.estimate),
+    ns.count(history.days, "scan day"), ns.formatMoney(history.price))
 end
 
 --- Gear.Check's options for a stack whose bound state is `bound` (true,
@@ -488,7 +543,8 @@ function Rules.Plan(opts)
   local plan = { sell = {}, hold = {}, skip = {}, manualWeapons = {}, unreadable = 0, total = 0, sacrificed = 0 }
   -- Plan runs synchronously. Build the account-wide graph once, not once per
   -- bag slot. The seller independently rebuilds it at each sale recheck.
-  local options = { limitCap = opts and opts.limitCap, craftModel = ns.db.craftGuard and ns.Craft.Model() or nil }
+  local options = { limitCap = opts and opts.limitCap,
+    craftModel = (ns.db.craftGuard or ns.db.sellGear) and ns.Craft.Model() or nil }
   plan.unreadableBags = Api.EachSlot(function(bag, slot)
     local item = Api.ReadSlot(bag, slot)
     if item == nil then

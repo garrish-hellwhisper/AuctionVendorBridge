@@ -54,7 +54,8 @@
 --      link and count, every rule still says "sell" (within the limit
 --      confirmed, never a higher one), and the prices are exactly the ones
 --      confirmed (vendor, AH and AH net per unit) with no larger sacrifice or
---      replacement loss: any price change since confirmation skips the stack;
+--      replacement loss: any price change since confirmation skips the stack.
+--      A price from history also needs every scan day behind it unchanged;
 --   e. every dispatched slot is tracked until it empties (including delayed
 --      or out-of-order confirmations). A slot that still holds the item after
 --      CONFIRM_TIMEOUT, holds something else, or any game error stops the run
@@ -230,7 +231,7 @@ local function snapshot(v)
   end
   return { unitVendor = v.unitVendor, unitAuction = v.unitAuction, unitNet = v.unitNet, delta = v.delta,
     materialLoss = v.materialLoss, replacementLoss = v.replacementLoss, priceKey = v.priceKey,
-    priceAge = v.priceAge }
+    priceAge = v.priceAge, historyId = v.historyId }
 end
 
 -- Returns nil when the live verdict sells at the confirmed amounts, or a reason.
@@ -245,6 +246,10 @@ local function priceMismatch(snap, v)
       return "the gear comparison changed since you confirmed it (equipped gear, spec, scores); review again"
     end
     return nil
+  end
+  if v.historyId ~= snap.historyId then
+    return (v.historyId and snap.historyId) and "its price history changed since you confirmed it; review again"
+      or "its price now comes from a different source (latest quote or history); review again"
   end
   for _, key in ipairs({ "unitVendor", "unitAuction", "unitNet" }) do
     if type(snap[key]) ~= "number" or v[key] ~= snap[key] then
@@ -799,11 +804,18 @@ function Seller.ExcludedCount(review)
   return (review.unselected or 0) + (review.asideCount or 0)
 end
 
---- The ticked stacks whose price is not from the current scan day, and the
---- oldest of those prices: "3 stacks: AH price up to 7 scan days old".
+--- The ticked stacks judged on a quote that is not from the current scan day,
+--- and the oldest of those: "3 stacks: AH price up to 7 scan days old".
 function Seller.AgedLine(review)
   return ("%s: AH price %s%s old"):format(ns.count(review.agedCount, "stack"),
     review.agedCount > 1 and "up to " or "", ns.count(review.oldestAge, "scan day"))
+end
+
+--- The ticked stacks judged on price history, and the oldest of their latest
+--- prices: "2 stacks: HISTORY estimate, up to 9d old".
+function Seller.HistoryLine(review)
+  return ("%s: HISTORY estimate, %s%dd old"):format(ns.count(review.historyCount, "stack"),
+    review.historyCount > 1 and "up to " or "", review.oldestHistory)
 end
 
 --- The Yes/No confirmation: one short line per fact, and only the facts that
@@ -817,6 +829,7 @@ function Seller.ConfirmText(review)
     items ~= stacks and (" (%d items)"):format(items) or "", ns.formatMoney(review.total)))
   add(Seller.LossLine(review.sacrificed, stacks, review.soulboundCount))
   if (review.agedCount or 0) > 0 then add(Seller.AgedLine(review)) end
+  if (review.historyCount or 0) > 0 then add(Seller.HistoryLine(review)) end
   local soulbound, unusable = review.soulboundCount or 0, review.unusableCount or 0
   local future = review.futureCount or 0
   local effects, manual = review.effectsCount or 0, review.manualWeaponCount or 0
@@ -873,6 +886,7 @@ function Seller.ApplySelection(review)
   review.itemCount, review.recipeItems, review.enchantCount, review.manaCount = 0, 0, 0, 0
   review.futureCount, review.agedCount, review.oldestAge = 0, 0, 0
   review.futureRareCount, review.laterCount, review.sixtyCount = 0, 0, 0
+  review.historyCount, review.oldestHistory = 0, 0
   review.manualWeaponCount, review.manualWeaponLinks = 0, {}
   for _, v in ipairs(review.rows) do
     v.selected = not remembered(v.item) and (not v.manualWeapon or weaponApproved(weaponTicks[slotKey(v.item)], v))
@@ -899,7 +913,10 @@ function Seller.ApplySelection(review)
         if v.future.arrow == "later" then review.laterCount = review.laterCount + 1 end
         if v.future.arrow == "sixty" then review.sixtyCount = review.sixtyCount + 1 end
       end
-      if (v.priceAge or 0) > 0 then
+      if v.history then
+        review.historyCount = review.historyCount + 1
+        review.oldestHistory = math.max(review.oldestHistory, v.priceAge)
+      elseif (v.priceAge or 0) > 0 then
         review.agedCount = review.agedCount + 1
         review.oldestAge = math.max(review.oldestAge, v.priceAge)
       end
@@ -1247,7 +1264,7 @@ local function sameRow(a, b)
   local x, y = a.item, b.item
   return x.bag == y.bag and x.slot == y.slot and x.itemID == y.itemID and x.link == y.link and x.count == y.count
     and a.unitVendor == b.unitVendor and a.unitAuction == b.unitAuction and a.unitNet == b.unitNet
-    and a.detail == b.detail and a.selected == b.selected
+    and a.historyId == b.historyId and a.detail == b.detail and a.selected == b.selected
     and a.soulbound == b.soulbound and a.manualWeapon == b.manualWeapon and a.comparison == b.comparison
 end
 

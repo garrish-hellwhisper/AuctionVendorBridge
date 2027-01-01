@@ -27,7 +27,7 @@ local HELP = {
   "/avb limit relative <percent> | relative off - optional cap on the share of a unit's AH net given up",
   "/avb limit reset - default limit settings (cash 0.20% of carried money, 1s-50s)",
   "  Amounts need a unit: 1g 2s 3c, 50s, 25c (a bare number is rejected, except 0)",
-  "/avb set age|bait|max <number> - scan-day age, bait floor %, stacks per batch",
+  "/avb set age|bait|max <number> - price age for ordinary goods in scan days, bait floor %, stacks per batch",
   "/avb quality common[,uncommon] - qualities that may sell",
   "/avb category tradegoods[,reagent,misc] - item types that may sell",
   "/avb food on|off - consider plain food and drink; XP and unknown effects are held",
@@ -35,6 +35,10 @@ local HELP = {
     .. "too, do anything else or cannot be read are held",
   "/avb gear on|off - consider plain common/uncommon armor and weapons; variants, sets, bound and "
     .. "unknown items are held",
+  "/avb gear age <0-7> - how many scan days old a plain armor or weapon price may be, whatever /avb set age "
+    .. "says (default 2; 0 is today's only)",
+  "/avb gear history on|off - judge gear whose last price is older on Auctionator's price history instead: 3 or "
+    .. "more recent scan days of the same item or suffix (default on; not used with gear age 0)",
   "/avb gear suffix on|off - with gear on, random-suffix gear too, priced only by that suffix's own Auctionator "
     .. "key",
   "/avb soulbound on|off | rare on|off | max <n> - soulbound gear Forever Leveling BiS shows as worse than "
@@ -111,6 +115,27 @@ local function unknownWord(word)
   return word ~= "" and (" (unknown: " .. word .. ")") or ""
 end
 
+--- Whether gear with an older last price may use price history, as text.
+function Commands.HistoryState()
+  local off = ns.Rules.NoGearHistory()
+  return off and ("price history " .. off) or "by price history, marked [HIST] (/avb gear history)"
+end
+
+-- `/avb why`: how price history judged a stack, or why it could not.
+local function explainHistory(h)
+  local H, money = ns.Pricing.HISTORY, ns.formatMoney
+  ns.print(("  price history: Auctionator's saved scan days for key %s (lowest listing per day, not sales)"):format(
+    h.key))
+  ns.print(("    last seen at %s, %s ago; %s"):format(money(h.last), ns.count(h.age, "scan day"), h.estimate
+    and ("weighted %s over %s, recency weight %s"):format(money(h.estimate), ns.count(h.days, "scan day"),
+      ns.Pricing.WeightText(h.weight)) or "no estimate"))
+  ns.print(h.ok and ("    judged at the higher of the two: %s, net %s after the %d%% cut"):format(money(h.price),
+    money(h.net), ns.AH_CUT_PERCENT) or "    not used: " .. h.detail)
+  ns.print(("    needs %d or more scan days in the last %d and recency weight %s: a day counts 1 today and half as "
+    .. "much every %d days, so a few old prices never pass"):format(H.MIN_DAYS, H.WINDOW,
+    ns.Pricing.WeightText(H.MIN_WEIGHT), H.HALF_LIFE))
+end
+
 function Commands.Status()
   local db = ns.db
   local qualities, categories = {}, {}
@@ -124,15 +149,17 @@ function Commands.Status()
   local limit, limitProblem = ns.Threshold.Compute()
   ns.print("Per-stack limit: " .. (limit and ns.Threshold.Describe(limit)
     or ("unavailable (" .. tostring(limitProblem) .. "), so nothing can sell")))
-  ns.print(("Price age <= %d scan day(s), bait floor %d%%, at most %s per batch"):format(
+  ns.print(("Price age for ordinary goods <= %d scan day(s), bait floor %d%%, at most %s per batch"):format(
     db.maxAgeDays, db.baitFloorPercent, ns.count(db.maxSalesPerVisit, "stack")))
   ns.print("Qualities: " .. table.concat(qualities, ", ") .. "; types: " .. table.concat(categories, ", "))
   ns.print("Plain food and drink: " .. (db.sellFood and "on" or "off")
     .. "; XP, Well Fed and unknown effects are held.")
   ns.print("Mana potions: " .. ns.Mana.State() .. "; other potions are never sold.")
   ns.print("Armor and weapons: " .. (db.sellGear and "on" or "off")
-    .. "; only plain items with today's price" .. (db.gearSuffix and ", random suffixes by their own suffix price"
-    or "") .. "; other variants, equipment sets and unknowns are held.")
+    .. "; only plain items, price age <= " .. ns.count(db.gearAgeDays, "scan day") .. " (/avb gear age)"
+    .. (db.gearSuffix and ", random suffixes by their own suffix price from today" or "")
+    .. "; older: " .. Commands.HistoryState() .. "; also a recorded material: today's price; other variants, "
+    .. "equipment sets and unknowns are held.")
   ns.print("Recipes: " .. (db.sellRecipes and "on" or "off") .. "; profession recipes need today's price and a "
     .. "buy-back loss within the per-stack limit.")
   ns.print("Items remembered as unticked: " .. #ns.Unticked.List() .. " on this character"
@@ -233,10 +260,17 @@ function Commands.Why(rest)
     ns.print("  item data not cached yet")
   end
   local p = v.price
+  if p and v.gear then
+    local _, rule, noHistory = ns.Rules.GearAgeLimit(v, model)
+    ns.print("  gear price age: " .. rule .. "; /avb set age does not widen it")
+    if v.history then explainHistory(v.history)
+    elseif noHistory then ns.print("  price history: " .. noHistory)
+    elseif p.ok then ns.print("  price history: not needed, the last price is recent enough") end
+  end
   if p then
     ns.print(("  Auctionator link: price %s, age %s; item ID: price %s, age %s"):format(
       tostring(p.linkPrice), tostring(p.linkAge), tostring(p.idPrice), tostring(p.idAge)))
-    if p.ok then
+    if p.ok and not v.history then
       ns.print(("  auction %s each, net %s after the %d%% cut, seen %d scan day(s) ago"):format(
         ns.formatMoney(p.price), ns.formatMoney(p.net), ns.AH_CUT_PERCENT, p.age))
     end
@@ -1106,13 +1140,41 @@ function Commands.GearInfo(rest)
   if not ns.Gear.SuffixName(item) then
     ns.print("  Suffix key: not a random-suffix item (priced by item ID like any plain item).")
   else
-    local suffix = ns.Pricing.SuffixLookup(item.itemID, item.link, ns.db.maxAgeDays)
+    local suffix = ns.Pricing.SuffixLookup(item.itemID, item.link, math.huge)
     ns.print(("  Suffix key: %s; %s"):format(tostring(suffix.key or "none"), suffix.ok
       and ("price %s, age %d"):format(ns.formatMoney(suffix.price), suffix.age)
       or ns.Rules.Label({ code = suffix.code, detail = suffix.detail })))
   end
   local v = ns.Rules.Evaluate(item)
   ns.print(("  AVB decision: %s - %s"):format(v.action, ns.Rules.Label(v)))
+end
+
+--- `/avb gear age <0-7>`: the price age limit of plain unbound gear. A value it
+--- cannot use is refused, never clamped to a wider one. 0 turns price history
+--- off as well (Rules.NoGearHistory).
+function Commands.GearAge(value)
+  local limits = ns.LIMITS.gearAgeDays
+  local days = value and value:match("^%d+$") and tonumber(value)
+  if not days or days < limits[1] or days > limits[2] then
+    return ns.print(("Usage: /avb gear age <%d-%d> in scan days (0: today's scan day only). Now %d."):format(
+      limits[1], limits[2], ns.db.gearAgeDays))
+  end
+  ns.db.gearAgeDays = days
+  ns.print(("Plain armor and weapons: %s. Random-suffix gear, recipes and recorded materials still need "
+    .. "today's. Gear last seen earlier: %s."):format(days == 0 and "only prices from today's scan day"
+      or ("prices up to %s old, marked in the review"):format(ns.count(days, "scan day")), Commands.HistoryState()))
+end
+
+--- `/avb gear history on|off`.
+function Commands.GearHistory(value)
+  if value ~= "on" and value ~= "off" then return ns.print("Usage: /avb gear history on|off") end
+  ns.db.gearHistory = value == "on"
+  if not ns.db.gearHistory then
+    return ns.print("Gear price history off: gear last seen before its price age limit is held.")
+  end
+  ns.print("Gear price history on: gear last seen before its price age limit may be judged on Auctionator's earlier "
+    .. "scan days for the same item or suffix, marked [HIST]. It needs 3 or more recent scan days."
+    .. (ns.db.gearAgeDays == 0 and " Not used now: the gear price age is 0 (/avb gear age)." or ""))
 end
 
 local handle
@@ -1197,17 +1259,25 @@ handle = function(input)
       .. "for any food you want to save.")
   elseif command == "mana" then
     Commands.Mana(rest)
+  elseif command == "gear" and rest:lower():match("^age") then
+    Commands.GearAge(rest:lower():match("^age%s+(%S+)$"))
+  elseif command == "gear" and rest:lower():match("^history") then
+    Commands.GearHistory(rest:lower():match("^history%s+(%S+)$"))
   elseif command == "gear" and not rest:lower():match("^suffix") then
     local value = rest:lower()
-    if value ~= "on" and value ~= "off" then return ns.print("Usage: /avb gear on|off") end
+    if value ~= "on" and value ~= "off" then
+      return ns.print("Usage: /avb gear on|off | age <0-7> | history on|off | suffix on|off")
+    end
     db.sellGear = value == "on"
     if db.sellGear then
       ns.print("Armor and weapons on: plain common" .. (db.qualities[2] and "/uncommon" or "")
-        .. " gear priced today may be offered for review" .. (db.gearSuffix
-          and " (random suffixes only by that suffix's own price; /avb gear suffix off holds them)"
+        .. " gear priced " .. (db.gearAgeDays == 0 and "today" or ("within %s"):format(
+          ns.count(db.gearAgeDays, "scan day"))) .. " (/avb gear age) may be offered for review" .. (db.gearSuffix
+          and " (random suffixes only by that suffix's own price from today; /avb gear suffix off holds them)"
           or " (random suffixes are held: /avb gear suffix on)")
-        .. ". Held: enchanted, gemmed and other variants, sets, bound and unknown items. AVB does not judge "
-        .. "upgrades, disenchanting, alt, transmog or set value: keep or untick gear you want."
+        .. "; older: " .. Commands.HistoryState() .. ". Held: enchanted, gemmed and other variants, sets, bound and "
+        .. "unknown items. AVB does not judge upgrades, disenchanting, alt, transmog or set value: keep or untick "
+        .. "gear you want."
         .. (db.qualities[2] and "" or " Uncommon gear also needs /avb quality common,uncommon."))
     else
       ns.print("Armor and weapons off: gear is never offered.")
@@ -1217,7 +1287,8 @@ handle = function(input)
     if value ~= "on" and value ~= "off" then return ns.print("Usage: /avb gear suffix on|off") end
     db.gearSuffix = value == "on"
     ns.print(db.gearSuffix and "Random-suffix gear on (with armor and weapons on): priced only by Auctionator's own "
-      .. "key for that suffix, from today's scan day; an unclear or missing suffix price holds."
+      .. "key for that suffix, from today's scan day; older: " .. Commands.HistoryState()
+      .. "; an unclear or missing suffix price holds."
       or "Random-suffix gear off: it stays held as a variant.")
   elseif command == "recipes" or command == "recipe" then
     local value = rest:lower()

@@ -5,7 +5,7 @@ auction house would barely pay more for than a merchant does. You review the
 list, untick what you want to keep, and confirm. **Nothing sells without your
 Yes.**
 
-> **Testing status.** Version 1.20.0 passes its automated tests in a simulated
+> **Testing status.** Version 1.22.0 passes its automated tests in a simulated
 > game client. It has not been tested in the live game yet, and other recent
 > features have no recorded live test either. Installing it through WowUp has not
 > been tested. Read every list before you say Yes, and start with small batches
@@ -30,7 +30,7 @@ Yes.**
 
 ### Install by hand
 
-Download `AuctionVendorBridge-v1.20.0-forever.zip` from the release's **Assets**
+Download `AuctionVendorBridge-v1.22.0-forever.zip` from the release's **Assets**
 and extract it into `Interface/AddOns`. You should then have
 `Interface/AddOns/AuctionVendorBridge/AuctionVendorBridge.toc`.
 
@@ -109,7 +109,17 @@ setup. To sell one, tick its exact row and confirm. **Include all** and
   hours old. Scan again before you sell.
 - A new install accepts prices up to 7 scan days old for ordinary goods. Such rows
   are marked, for example `[3d]`. `/avb set age 0` accepts today's only.
-- Gear, recipes and materials of your known recipes always need today's price.
+- Unbound plain gear can use its last price up to 2 scan days old by default
+  (`/avb gear age <0-7>`). This limit is separate from `/avb set age`. Suffix
+  gear needs today's price to use the last quote directly.
+- Older gear quotes can use Auctionator history for the exact item or suffix.
+  AVB uses the higher of the last quote and the recency-weighted average.
+  It needs at least 3 distinct observations within 30 scan days and enough
+  recent weight. These are listings seen, not sales. Rows are marked `[HIST]`.
+  `/avb why <item>` explains the estimate. `/avb gear history off` disables
+  history, and `/avb gear age 0` requires today's price for all gear.
+- Recipes and recorded crafting materials still need today's price. A verified
+  direct AH quote of 1c is not treated as bait when the vendor also pays 1c.
 - The 5% auction cut is taken off. Deposits and undercutting are not counted.
 
 ### Buyback is small

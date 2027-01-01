@@ -155,7 +155,10 @@ function Ui.SummaryText(current)
     plan.limit.mode) or "Per-stack limit unavailable: nothing can sell"
   local weapons = ns.Seller.OpenWeapons(plan)
   if weapons > 0 then lines[#lines + 1] = ns.count(weapons, "weapon") .. " to review yourself (unticked)" end
-  if (current.agedCount or 0) > 0 then lines[#lines + 1] = ns.Seller.AgedLine(current) end
+  local aged = {}
+  if (current.agedCount or 0) > 0 then aged[1] = ns.Seller.AgedLine(current) end
+  if (current.historyCount or 0) > 0 then aged[#aged + 1] = ns.Seller.HistoryLine(current) end
+  if #aged > 0 then lines[#lines + 1] = table.concat(aged, " · ") end
   if (current.soulboundCount or 0) > 0 then
     local arrows = (current.laterCount or 0) + (current.sixtyCount or 0)
     lines[#lines + 1] = ("%d soulbound (%s%s%s%s%s)"):format(current.soulboundCount,
@@ -241,8 +244,9 @@ local function drawRow(row, entry)
   row.icon:SetTexture(itemIcon(v.item.itemID))
   -- A price from an earlier scan day is marked first, so a long name never
   -- cuts it off: "[3d]" is 3 scan days (the tooltip and summary say so).
-  -- So is gear nobody scored.
-  row.label:SetText(((v.priceAge or 0) > 0 and ("[%dd] "):format(v.priceAge)
+  -- So is a price estimated from history, "[HIST 5d]", and gear nobody scored.
+  row.label:SetText((v.history and ("[HIST %dd] "):format(v.priceAge)
+    or (v.priceAge or 0) > 0 and ("[%dd] "):format(v.priceAge)
     or v.manualWeapon and "[REVIEW] " or v.future and (v.future.rare and "[RARE, UNSCORED] " or "[UNSCORED] ") or "")
     .. v.item.link .. " x"
     .. v.item.count)

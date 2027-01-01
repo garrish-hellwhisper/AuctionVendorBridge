@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.22.0] - 2027-01-01
+
+- Plain unbound gear can use its last quote up to 2 scan days old by default.
+  Older eligible gear can use history for its exact item or suffix, at the higher
+  of the last quote and a recency-weighted average. Sparse or invalid data holds.
+- History is on by default when gear is enabled. History rows are marked `[HIST]`,
+  and changes to their price evidence stop the sale. Use `/avb gear history off`
+  to disable it, or `/avb gear age 0` to require today's gear prices only.
+- Fixed a false bait hold when a verified direct AH quote and the vendor price
+  are both 1c. Higher vendor prices still trigger the 1c safeguard.
+- Tested in a simulated client only; live WoW and WowUp were not tested.
+
 ## [1.20.0] - 2027-01-01
 
 - Added opt-in **Manual weapon review** for lower-scoring plain soulbound

@@ -73,6 +73,8 @@ The most estimated auction money, after the 5% cut, that one stack may give up.
 | `/avb recipes on\|off` | Recipes, learned or not |
 | `/avb gear on\|off` | Unbound common and uncommon armor and weapons |
 | `/avb gear suffix on\|off` | Also gear with random suffixes, at that suffix's own price |
+| `/avb gear age <0-7>` | Last-quote age limit for plain gear (default 2); 0 requires today's gear prices and disables history |
+| `/avb gear history on\|off` | Use sufficient exact-item or exact-suffix history for older gear (default on) |
 | `/avb soulbound on\|off` | Soulbound gear that Forever Leveling BiS scores as worse than yours |
 | `/avb soulbound max <1-12>` | Soulbound items in one batch |
 | `/avb soulbound rare on\|off` | Also rare soulbound gear |

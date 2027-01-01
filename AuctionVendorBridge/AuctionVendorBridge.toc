@@ -2,7 +2,7 @@
 ## Title: Auction Vendor Bridge
 ## Notes: Previews cheap stacks whose fresh Auctionator value, after the 5% cut, is barely above (or below) the vendor price, and sells them only after you review and confirm. (/avb)
 ## Author: garrish-hellwhisper
-## Version: 1.20.0
+## Version: 1.22.0
 ## Category: Bags & Inventory
 ## SavedVariables: AuctionVendorBridgeDB
 ## OptionalDeps: Auctionator, Dejunk, Polestar, ForeverLevelingBiS
