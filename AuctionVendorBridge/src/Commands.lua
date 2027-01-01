@@ -47,6 +47,8 @@ local HELP = {
     .. "upgrade then",
   "/avb soulbound enchants on|off - compare enchanted soulbound gear without its enchant or armor kit, which is "
     .. "lost if sold (off: held; unbound enchanted gear is always held)",
+  "/avb soulbound weapons on|off - show lower-scoring one-handers versus a worn two-hander, unchecked for "
+    .. "manual review",
   "/avb upgrade [item] - read-only: the gear comparison provider, and how one bag item compares",
   "/avb gearinfo <item> - read-only: a bag item's link fields, upgrade info and Auctionator keys",
   "/avb recipes on|off - consider profession recipes, unlearned too, when cheap to buy back",
@@ -145,6 +147,7 @@ function Commands.Status()
       type(providerText) == "number" and ("Forever Leveling BiS API version " .. providerText)
         or tostring(providerText)))
   ns.print("Enchants and armor kits on soulbound gear: " .. Commands.EnchantState())
+  ns.print("Manual weapon review: " .. (db.soulboundWeaponReview and "on" or "off"))
   ns.print("Auctionator: " .. (api and "price API ready" or apiProblem))
   if ns.Dejunk.IsLoaded() then
     ns.print(("Dejunk: loaded, IsJunk %s; confirmed sales wait for %ss of quiet bags first"):format(
@@ -793,6 +796,9 @@ Commands.FUTURE_TEXT = "Gear for later levels on (needs soulbound gear on): soul
   .. "more levels may be offered for the vendor price. It is NOT scored and may be an upgrade once you can wear it. "
   .. "Rare gear needs /avb soulbound rare on. The review marks RARE and Forever Leveling BiS's blue and gold "
   .. "upgrade arrows. Its green arrow, effects, enchants, item sets, wish lists and anything unclear still hold."
+Commands.WEAPONS_TEXT = "Manual weapon review on (needs soulbound gear on): while you wear a two-hander, plain "
+  .. "common and uncommon one-handers that score lower are listed unticked. That does not prove a downgrade: you may "
+  .. "want one with a shield or off hand. Only a tick on its own row, then Yes, sells one."
 Commands.ENCHANTS_TEXT = "Ignoring enchants on (needs soulbound gear on): soulbound gear with an enchant or armor "
   .. "kit is compared without it, and may be offered when it is no upgrade. The enchant is lost with the item; the "
   .. "review names it. Unbound enchanted, gemmed and enchanted random-suffix gear stays held."
@@ -813,7 +819,7 @@ function Commands.Soulbound(rest)
   local words = {}
   for word in rest:lower():gmatch("%S+") do words[#words + 1] = word end
   local usage = "Usage: /avb soulbound on|off | rare on|off | effects on|off | unusable on|off | future on|off | "
-    .. "enchants on|off | max <1-12> | disenchant keep|sell"
+    .. "enchants on|off | weapons on|off | max <1-12> | disenchant keep|sell"
   if words[1] == "on" or words[1] == "off" then
     db.sellSoulbound = words[1] == "on"
     if db.sellSoulbound then
@@ -842,6 +848,10 @@ function Commands.Soulbound(rest)
     db.soulboundFuture = words[2] == "on"
     ns.print(db.soulboundFuture and Commands.FUTURE_TEXT or "Gear for later levels off: soulbound gear you cannot "
       .. "wear yet stays held.")
+  elseif words[1] == "weapons" and (words[2] == "on" or words[2] == "off") and not words[3] then
+    db.soulboundWeaponReview = words[2] == "on"
+    ns.print(db.soulboundWeaponReview and Commands.WEAPONS_TEXT or "Manual weapon review off: one-handers stay held "
+      .. "while you wear a two-hander.")
   elseif words[1] == "enchants" and (words[2] == "on" or words[2] == "off") and not words[3] then
     db.soulboundIgnoreEnchants = words[2] == "on"
     ns.print(db.soulboundIgnoreEnchants and Commands.ENCHANTS_TEXT
@@ -965,6 +975,7 @@ function Commands.Upgrade(rest)
     db.soulboundRare and "on" or "off", db.soulboundEffects and "on" or "off", db.soulboundUnusable and "on" or "off",
     db.soulboundFuture and "on" or "off", db.soulboundPerVisit))
   ns.print("Enchants and armor kits: " .. Commands.EnchantState() .. ".")
+  ns.print("Manual weapon review: " .. (db.soulboundWeaponReview and "on" or "off") .. ".")
   local enchanter, enchanterWhy = Soulbound.Disenchanter()
   ns.print(("Disenchant protection: %s; this character %s."):format(
     db.soulboundKeepDisenchant and "on (green and rare held unless it cannot disenchant)" or "off",
@@ -1026,6 +1037,8 @@ function Commands.Upgrade(rest)
     ns.print("  Comparison: not scored - this class can never use its type. " .. judged.summary)
   elseif judged.ok and judged.future then
     ns.print("  Comparison: NOT scored - gear for a later level. " .. judged.summary)
+  elseif judged.ok and judged.manualWeapon then
+    ns.print("  Comparison: " .. judged.summary)
   elseif judged.ok then
     ns.print("  Comparison: strictly worse on every spec line. " .. judged.summary)
   else

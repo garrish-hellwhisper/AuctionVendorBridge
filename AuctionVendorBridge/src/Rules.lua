@@ -107,6 +107,7 @@ Rules.LABELS = {
   ["soulbound-pending"] = "soulbound gear comparison is still loading",
   ["soulbound-upgrade"] = "soulbound gear is not strictly worse than what you wear",
   ["soulbound-config"] = "soulbound gear cannot be compared with your current slots and weapon setup",
+  ["soulbound-weapon-review"] = "manual weapon review: only a tick on its row in the AVB window can sell it",
   ["soulbound-effect"] = "soulbound gear has an effect or tooltip line that a score may miss",
   ["soulbound-future"] = "soulbound gear for a later level",
   ["soulbound-wish"] = "soulbound gear on a Forever Leveling BiS wish list",
@@ -343,7 +344,12 @@ function Rules.Evaluate(item, opts)
     if not judged.ok then return verdict(v, "hold", judged.code, judged.detail) end
     v.comparison, v.compared = judged.comparison, judged.slots
     v.effects, v.unusable, v.future = judged.effects, judged.unusable, judged.future
-    return verdict(v, "sell", "sell", judged.summary .. Rules.GearNotes(v.gearExtra))
+    local detail = judged.summary .. Rules.GearNotes(v.gearExtra)
+    if judged.manualWeapon then
+      v.manualWeapon = true
+      return verdict(v, "hold", "soulbound-weapon-review", detail)
+    end
+    return verdict(v, "sell", "sell", detail)
   end
 
   local price
@@ -479,7 +485,7 @@ end
 --- move from `sell` to `aside` before the soulbound cap: they never sell and
 --- take no place.
 function Rules.Plan(opts)
-  local plan = { sell = {}, hold = {}, skip = {}, unreadable = 0, total = 0, sacrificed = 0 }
+  local plan = { sell = {}, hold = {}, skip = {}, manualWeapons = {}, unreadable = 0, total = 0, sacrificed = 0 }
   -- Plan runs synchronously. Build the account-wide graph once, not once per
   -- bag slot. The seller independently rebuilds it at each sale recheck.
   local options = { limitCap = opts and opts.limitCap, craftModel = ns.db.craftGuard and ns.Craft.Model() or nil }
@@ -489,6 +495,14 @@ function Rules.Plan(opts)
       plan.unreadable = plan.unreadable + 1
     elseif item then
       local v = Rules.Evaluate(item, options)
+      -- Held unless its own row was ticked; listed apart, so a window can offer it.
+      if v.manualWeapon then
+        if opts and opts.weaponApproved and opts.weaponApproved(v) then
+          v.action, v.code = "sell", "sell"
+        else
+          plan.manualWeapons[#plan.manualWeapons + 1] = v
+        end
+      end
       local list = plan[v.action]
       list[#list + 1] = v
       if v.action == "sell" then
@@ -499,6 +513,8 @@ function Rules.Plan(opts)
   end)
   plan.limit, plan.limitProblem = ns.Threshold.Effective(opts and opts.limitCap)
   table.sort(plan.sell, function(a, b)
+    -- A manual weapon comes last: it never takes an ordinary stack's place.
+    if a.manualWeapon ~= b.manualWeapon then return not a.manualWeapon end
     local av, bv = stackValue(a), stackValue(b)
     if av ~= bv then return av > bv end
     if a.item.bag ~= b.item.bag then return a.item.bag < b.item.bag end

@@ -715,6 +715,10 @@ local function buildGear(tab)
     function() return db().soulboundIgnoreEnchants end, function(on)
       run(on and "soulbound enchants on" or "soulbound enchants off")
     end, soulboundOn)
+  check(tab, "Manual weapon review: list one-handers that score below your two-hander, unticked (not proven "
+    .. "downgrades)", function() return db().soulboundWeaponReview end, function(on)
+      run(on and "soulbound weapons on" or "soulbound weapons off")
+    end, soulboundOn)
   check(tab, "Keep green and rare soulbound gear for disenchanting if this character can, or if unknown (off "
     .. "asks first)",
     function() return db().soulboundKeepDisenchant end, function(on)

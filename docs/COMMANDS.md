@@ -80,6 +80,7 @@ The most estimated auction money, after the 5% cut, that one stack may give up.
 | `/avb soulbound unusable on\|off` | Also types your class can never use, not scored |
 | `/avb soulbound future on\|off` | Also gear for 5 or more levels later, not scored; it may be an upgrade then |
 | `/avb soulbound enchants on\|off` | Compare enchanted gear without its enchant, which is lost if sold |
+| `/avb soulbound weapons on\|off` | Show unchecked manual review rows for lower-scoring one-handers against a worn two-hander (off by default) |
 | `/avb soulbound disenchant keep\|sell` | Keep green and rare soulbound gear if this character can disenchant (default), or let it sell |
 
 ## Craft guard

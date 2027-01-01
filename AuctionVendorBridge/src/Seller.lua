@@ -107,6 +107,11 @@ local unticked = {}
 -- This visit's ticked stacks of remembered items: slot key -> item. A tick is
 -- for that stack only and ends when it leaves its slot or changes (pruneTicks).
 local ticked = {}
+-- Ticked manual weapon rows: slot key -> what its row showed (snapshot). Set
+-- only by a click on that very row; never saved, and never set by Include all
+-- or a chat command. Ends with any bag, gear or settings change, a Refresh, a
+-- started batch, or when the weapon has no place in the batch (BuildReview).
+local weaponTicks = {}
 -- Item IDs unticked this visit. They hold like remembered ones, also when they
 -- could not be saved.
 local visitHeld = {}
@@ -221,7 +226,7 @@ end
 -- version, spec lines, gains, the equipped links compared and their scores).
 local function snapshot(v)
   if v.soulbound then
-    return { soulbound = true, unitVendor = v.unitVendor, comparison = v.comparison }
+    return { soulbound = true, unitVendor = v.unitVendor, comparison = v.comparison, manualWeapon = v.manualWeapon }
   end
   return { unitVendor = v.unitVendor, unitAuction = v.unitAuction, unitNet = v.unitNet, delta = v.delta,
     materialLoss = v.materialLoss, replacementLoss = v.replacementLoss, priceKey = v.priceKey,
@@ -236,7 +241,7 @@ local function priceMismatch(snap, v)
     if type(snap.unitVendor) ~= "number" or v.unitVendor ~= snap.unitVendor then
       return "price changed since you confirmed it; review again"
     end
-    if type(snap.comparison) ~= "string" or v.comparison ~= snap.comparison then
+    if snap.manualWeapon ~= v.manualWeapon or type(snap.comparison) ~= "string" or v.comparison ~= snap.comparison then
       return "the gear comparison changed since you confirmed it (equipped gear, spec, scores); review again"
     end
     return nil
@@ -266,6 +271,18 @@ local function priceMismatch(snap, v)
   end
   if snap.priceKey ~= v.priceKey then return "its Auctionator price key changed since you confirmed it" end
   return nil
+end
+
+local function weaponApproved(snap, v)
+  return v.manualWeapon == true and type(snap) == "table" and snap.manualWeapon == true
+    and priceMismatch(snap, v) == nil
+end
+
+--- Ends every manual weapon tick, and a confirmation that may include one.
+function Seller.ClearWeaponReview()
+  if next(weaponTicks) == nil then return end
+  weaponTicks = {}
+  Seller.InvalidateConfirmation("bags, gear, settings or ticks changed after a weapon was ticked")
 end
 
 function Seller.IsMerchantOpen()
@@ -454,6 +471,22 @@ local function untickedSlot(item)
   return false
 end
 
+--- Why a manual weapon cannot be ticked: "remembered" (its item is saved as
+--- unticked), "this visit", or nil. A click on its row never clears either.
+function Seller.WeaponExcluded(item)
+  if ns.Unticked.Holds(item.itemID) then return "remembered" end
+  if visitHeld[item.itemID] or untickedSlot(item) then return "this visit" end
+end
+
+--- How many unticked manual weapons of a plan may still be ticked.
+function Seller.OpenWeapons(plan)
+  local n = 0
+  for _, v in ipairs(plan.manualWeapons or {}) do
+    if not Seller.WeaponExcluded(v.item) then n = n + 1 end
+  end
+  return n
+end
+
 -- Returns `nil` when the sale may go ahead, or ("fatal" | "skip", reason).
 local function checkBeforeSale(r, entry)
   if not isCurrent(r) then return "fatal", "the merchant closed" end
@@ -471,7 +504,10 @@ local function checkBeforeSale(r, entry)
   end
   if untickedSlot(current) then return "skip", "you unticked it" end
   local v = ns.Rules.Evaluate(current, { limitCap = r.limitCap })
-  if v.action ~= "sell" then return "skip", ns.Rules.Label(v) end
+  local snap = r.allowed[slotKey(current)]
+  -- The rules hold a manual weapon; the comparison with what was confirmed
+  -- (priceMismatch, below) passes it only when it was ticked as one.
+  if v.action ~= "sell" and not v.manualWeapon then return "skip", ns.Rules.Label(v) end
   if v.soulbound then
     local busy = r.soldSoulbound
     for _, pending in pairs(r.inFlight) do
@@ -479,7 +515,7 @@ local function checkBeforeSale(r, entry)
     end
     if busy >= ns.db.soulboundPerVisit then return "skip", "the soulbound per-batch limit is reached" end
   end
-  local mismatch = priceMismatch(r.allowed[slotKey(current)], v)
+  local mismatch = priceMismatch(snap, v)
   if mismatch then return "skip", mismatch end
   return nil, v
 end
@@ -638,7 +674,9 @@ local function beginSelling(r)
   r.limitCap = start and start.copper or r.limitCap
   -- Only confirmed stacks count towards the soulbound cap here: an excluded or
   -- new one must not take a confirmed one's place.
-  local plan = ns.Rules.Plan({ limitCap = r.limitCap, setAside = function(sell)
+  local plan = ns.Rules.Plan({ limitCap = r.limitCap, weaponApproved = function(v)
+    return weaponApproved(r.allowed[slotKey(v.item)], v)
+  end, setAside = function(sell)
     local aside = {}
     for _, v in ipairs(sell) do aside[v] = r.allowed[slotKey(v.item)] == nil end
     return aside
@@ -668,6 +706,7 @@ function Seller.StartRun(allowed, limitCap)
     ns.print("Nothing was confirmed.")
     return false
   end
+  weaponTicks = {}
   runCounter = runCounter + 1
   session.seq = session.seq + 1 -- every review made before this run is over
   run = {
@@ -743,9 +782,12 @@ local function setAside(sell)
 end
 
 --- What would sell and what is held or set aside now, without a review.
-function Seller.Plan()
+--- `allowManual`: ticked manual weapons count as sellable.
+function Seller.Plan(allowManual)
   pruneTicks()
-  return ns.Rules.Plan({ setAside = setAside })
+  return ns.Rules.Plan({ setAside = setAside, weaponApproved = allowManual and function(v)
+    return not Seller.WeaponExcluded(v.item) and weaponApproved(weaponTicks[slotKey(v.item)], v)
+  end or nil })
 end
 
 --- Identifies one exact stack: its slot, count and link.
@@ -777,9 +819,12 @@ function Seller.ConfirmText(review)
   if (review.agedCount or 0) > 0 then add(Seller.AgedLine(review)) end
   local soulbound, unusable = review.soulboundCount or 0, review.unusableCount or 0
   local future = review.futureCount or 0
-  local effects = review.effectsCount or 0
-  if soulbound > unusable + future then
-    add(("%d soulbound: no upgrade vs equipped (FLBiS)"):format(soulbound - unusable - future))
+  local effects, manual = review.effectsCount or 0, review.manualWeaponCount or 0
+  if soulbound > unusable + future + manual then
+    add(("%d soulbound: no upgrade vs equipped (FLBiS)"):format(soulbound - unusable - future - manual))
+  end
+  if manual > 0 then
+    add(("%d MANUAL WEAPON, not a proven downgrade: %s"):format(manual, table.concat(review.manualWeaponLinks, ", ")))
   end
   if unusable > 0 then add(("%d soulbound: class can never use (unscored)"):format(unusable)) end
   if future > 0 then add(("%d not wearable yet: UNSCORED, maybe upgrade"):format(future)) end
@@ -828,8 +873,9 @@ function Seller.ApplySelection(review)
   review.itemCount, review.recipeItems, review.enchantCount, review.manaCount = 0, 0, 0, 0
   review.futureCount, review.agedCount, review.oldestAge = 0, 0, 0
   review.futureRareCount, review.laterCount, review.sixtyCount = 0, 0, 0
+  review.manualWeaponCount, review.manualWeaponLinks = 0, {}
   for _, v in ipairs(review.rows) do
-    v.selected = not remembered(v.item)
+    v.selected = not remembered(v.item) and (not v.manualWeapon or weaponApproved(weaponTicks[slotKey(v.item)], v))
     for _, u in ipairs(unticked) do
       if covers(u, v, listed) then v.selected = false; break end
     end
@@ -843,6 +889,10 @@ function Seller.ApplySelection(review)
       if v.manaPotion then review.manaCount = review.manaCount + 1 end
       if v.enchant then review.enchantCount = review.enchantCount + 1 end
       if v.unusable then review.unusableCount = review.unusableCount + 1 end
+      if v.manualWeapon then
+        review.manualWeaponCount = review.manualWeaponCount + 1
+        review.manualWeaponLinks[review.manualWeaponCount] = v.item.link
+      end
       if v.future then
         review.futureCount = review.futureCount + 1
         if v.future.rare then review.futureRareCount = review.futureRareCount + 1 end
@@ -966,6 +1016,25 @@ function Seller.SetSelected(review, v, selected)
   local problem = tickProblem(review)
   if problem then return false, problem end
   local item, note = v.item, nil
+  if v.manualWeapon then
+    local inBatch, offered = false, false
+    for _, row in ipairs(review.rows) do if row == v then inBatch = true end end
+    for _, row in ipairs(review.plan.manualWeapons) do if row == v then offered = true end end
+    if not (inBatch or offered) then return false, "Refresh before choosing this weapon." end
+    local why = selected and Seller.WeaponExcluded(item)
+    if why then
+      return false, (why == "remembered" or visitHeld[item.itemID])
+        and "You excluded this weapon. Type /avb include <item>, press Refresh, then tick it."
+        or "Excluded for this visit. Reopen the merchant, or /avb include all, before you tick it."
+    end
+    if selected and not inBatch
+      and (#review.rows >= review.limit or soulboundIn(review.rows) >= ns.db.soulboundPerVisit) then
+      return false, "This batch is full. Tick this weapon in a later batch."
+    end
+    weaponTicks[slotKey(item)] = selected and snapshot(v) or nil
+    ticksChanged(review)
+    return true
+  end
   if selected then
     -- An entry covering this row may also cover other stacks (its old slot,
     -- a moved stack, an identical twin). Before removing it, give every other
@@ -1028,7 +1097,9 @@ function Seller.ExcludeItem(review, itemID)
     if v.item.itemID == itemID then
       found = v.item
       if i > #review.rows or v.selected then changed = changed + 1 end
-      if i <= #review.rows then addUnticked(v.item) end
+      -- A weapon's own tick just ends (below): an entry would outlast
+      -- `/avb include <item>`.
+      if i <= #review.rows and not v.manualWeapon then addUnticked(v.item) end
     end
   end
   for _, v in ipairs(review.plan.aside) do
@@ -1041,7 +1112,11 @@ function Seller.ExcludeItem(review, itemID)
       end
     end
   end
+  for _, v in ipairs(review.plan.manualWeapons) do
+    if v.item.itemID == itemID then found, changed = v.item, changed + 1 end
+  end
   if not found then return nil end
+  weaponTicks = {}
   for key, item in pairs(ticked) do if item.itemID == itemID then ticked[key] = nil end end
   local saved = remember(found)
   syncAside(review)
@@ -1087,7 +1162,7 @@ end
 ---     is started over, only when `confirmed` follows that same question;
 ---   * the saved items cannot be cleared for certain.
 function Seller.TickAll(confirmed)
-  local review, problem = Seller.BuildReview()
+  local review, problem = Seller.BuildReview(false)
   if not review then return nil, problem end
   if ns.Unticked.Lost() then return startOver(confirmed) end
   local ids, older = {}, {}
@@ -1141,16 +1216,26 @@ end
 --- `limit` of the plan, best stack value first), which of them are ticked, and
 --- the ticked stacks' totals. Always planned from the live bags. Returns nil
 --- and a reason when no review can be made: no merchant, a run still going, or
---- an earlier run's sales not settled yet. Nothing is sold.
-function Seller.BuildReview()
+--- an earlier run's sales not settled yet. Nothing is sold. With `allowManual`
+--- false (chat and Include all) no manual weapon is in it, ticked or not.
+function Seller.BuildReview(allowManual)
   if not session.open or not Api.MerchantVisible() then return nil, "Open a merchant first." end
   if run then return nil, "Already selling." end
   if settle() > 0 then return nil, "The last sales are still settling. Try again in a few seconds." end
   local limit = ns.db.maxSalesPerVisit
-  local plan = Seller.Plan()
+  local plan = Seller.Plan(allowManual ~= false)
   local review = { session = session.id, seq = session.seq, limit = limit, plan = plan, rows = {},
     asideCount = #plan.aside, limitCopper = plan.limit and plan.limit.copper or nil }
   for i = 1, math.min(#plan.sell, limit) do review.rows[i] = plan.sell[i] end
+  if allowManual ~= false then
+    -- A weapon's tick never waits for a later batch: one that changed or has no
+    -- place in this batch is unticked, and the list is made again without it.
+    local placed, dropped = keysOf(review.rows), false
+    for key in pairs(weaponTicks) do
+      if not placed[key] then weaponTicks[key], dropped = nil, true end
+    end
+    if dropped then return Seller.BuildReview(allowManual) end
+  end
   for _, v in ipairs(plan.aside) do v.selected = false end
   review.overflow = #plan.sell - #review.rows
   return Seller.ApplySelection(review)
@@ -1163,7 +1248,7 @@ local function sameRow(a, b)
   return x.bag == y.bag and x.slot == y.slot and x.itemID == y.itemID and x.link == y.link and x.count == y.count
     and a.unitVendor == b.unitVendor and a.unitAuction == b.unitAuction and a.unitNet == b.unitNet
     and a.detail == b.detail and a.selected == b.selected
-    and a.soulbound == b.soulbound and a.comparison == b.comparison
+    and a.soulbound == b.soulbound and a.manualWeapon == b.manualWeapon and a.comparison == b.comparison
 end
 
 --- True when `fresh` lists exactly the stacks `reviewed` showed, unchanged,
@@ -1233,7 +1318,11 @@ end
 local function onVisitSettled()
   if ns.db.mode ~= "preview" then return end
   local plan = Seller.Plan()
-  if #plan.sell == 0 then return end
+  if #plan.sell == 0 then
+    local weapons = Seller.OpenWeapons(plan)
+    if weapons > 0 then ns.print(ns.count(weapons, "weapon") .. " to review yourself (unticked). Click AVB.") end
+    return
+  end
   ns.print(Seller.VisitHint(plan))
   local soulbound = soulboundIn(plan.sell)
   if soulbound == 0 then
@@ -1264,6 +1353,7 @@ end
 -- What only this visit knows about ticks; remembered items stay saved.
 local function resetTicks()
   unticked, ticked, visitHeld, newlyRemembered, asked = {}, {}, {}, {}, nil
+  weaponTicks = {}
 end
 
 function Seller.OnMerchantShow()
@@ -1299,6 +1389,7 @@ function Seller.OnUIError(message)
 end
 
 function Seller.OnBagActivity()
+  Seller.ClearWeaponReview()
   Seller.NoteBagActivity()
   settle()
   pruneTicks()
@@ -1373,7 +1464,7 @@ end
 --- Without it (`/avb sell`), the stacks are listed in chat first, and those
 --- listed are the ones confirmed. Returns true when a confirmation is waiting.
 function Seller.RequestManualSale(reviewed)
-  local fresh, problem = Seller.BuildReview()
+  local fresh, problem = Seller.BuildReview(reviewed ~= nil)
   if not fresh then
     ns.print(problem)
     return false, "unavailable", nil, problem

@@ -11,7 +11,7 @@ local ADDON_NAME, ns = ...
 ns = ns or {}
 
 ns.NAME = ADDON_NAME or "AuctionVendorBridge"
-ns.VERSION = "1.19.0"
+ns.VERSION = "1.20.0"
 ns.SHORT = "AVB"
 
 -- Identifies this addon to Auctionator.API.v1 (every v1 call takes a caller ID).
@@ -146,6 +146,10 @@ ns.DEFAULTS = {
   -- enchant or armor kit, instead of holding it for that alone. The review
   -- names what is ignored; it is lost with the item. Never on unbound gear.
   soulboundIgnoreEnchants = false,
+  -- Opt-in: while a two-hander is worn, list plain one-handers that score lower
+  -- as unticked rows to judge by hand. Never a proven downgrade, so it stays off
+  -- for a first install too (not in NEW_PROFILE).
+  soulboundWeaponReview = false,
   -- Opt-in: profession recipes (classes 9/1-11), unlearned ones too. Each
   -- stack also needs its replacement loss (full AH price minus vendor, x
   -- count) within the per-stack limit.
@@ -614,6 +618,7 @@ function ns.normalizeDb(saved)
   db.soulboundUnusable = saved.soulboundUnusable == true
   db.soulboundFuture = saved.soulboundFuture == true
   db.soulboundIgnoreEnchants = saved.soulboundIgnoreEnchants == true
+  db.soulboundWeaponReview = saved.soulboundWeaponReview == true
   db.sellRecipes = saved.sellRecipes == true
   if db.materialFloor > db.materialCeiling then
     db.materialFloor, db.materialCeiling = d.materialFloor, d.materialCeiling

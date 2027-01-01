@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.20.0] - 2027-01-01
+
+- Added opt-in **Manual weapon review** for lower-scoring plain soulbound
+  one-handers when a two-hander is equipped. The row starts unchecked and is
+  not a proven downgrade.
+- **Include all** and `/avb sell` do not select these rows. Tick one yourself,
+  then confirm. AVB rechecks the item, safeguards, and scores before selling.
+- Tested in a simulated client. WoW Forever and WowUp were not tested live.
+
 ## [1.19.0] - 2026-12-31
 
 - Added **Include other characters' recipes** under **Crafting & lists**. It is

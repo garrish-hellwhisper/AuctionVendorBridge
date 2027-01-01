@@ -5,7 +5,7 @@ auction house would barely pay more for than a merchant does. You review the
 list, untick what you want to keep, and confirm. **Nothing sells without your
 Yes.**
 
-> **Testing status.** Version 1.19.0 passes its automated tests in a simulated
+> **Testing status.** Version 1.20.0 passes its automated tests in a simulated
 > game client. It has not been tested in the live game yet, and other recent
 > features have no recorded live test either. Installing it through WowUp has not
 > been tested. Read every list before you say Yes, and start with small batches
@@ -30,7 +30,7 @@ Yes.**
 
 ### Install by hand
 
-Download `AuctionVendorBridge-v1.19.0-forever.zip` from the release's **Assets**
+Download `AuctionVendorBridge-v1.20.0-forever.zip` from the release's **Assets**
 and extract it into `Interface/AddOns`. You should then have
 `Interface/AddOns/AuctionVendorBridge/AuctionVendorBridge.toc`.
 
@@ -90,6 +90,16 @@ estimated amount: 0.20% of the gold you carry, between 1s and 50s per stack.
 `/avb limit` changes that.
 
 All commands: [docs/COMMANDS.md](docs/COMMANDS.md).
+
+### Manual weapon review
+
+If you wield a two-hander, AVB can show lower-scoring soulbound one-handers
+as **[REVIEW]**. Enable it in **Gear** or with `/avb soulbound weapons on`.
+It is off by default and requires soulbound gear selling to be enabled.
+
+A lower score does not prove a downgrade against a full one-hand plus off-hand
+setup. To sell one, tick its exact row and confirm. **Include all** and
+`/avb sell` do not select it. Existing protections still apply.
 
 ### Prices are estimates
 

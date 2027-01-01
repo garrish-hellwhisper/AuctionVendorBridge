@@ -12,7 +12,9 @@
 -- ticks change, every stack keeps its row, so a second click never lands on
 -- another stack; Refresh sorts the list anew. After a batch the
 -- button reads "AVB: Next batch" and opens a new list from the live bags, with
--- a buyback warning; it needs its own Yes/No.
+-- a buyback warning; it needs its own Yes/No. A manual weapon ("[REVIEW]")
+-- starts unticked below the batch; only a click on its own row ticks it, and
+-- unticking it again is not remembered.
 -- Only this addon's own ordinary frames are created;
 -- no Blizzard, Dejunk or Polestar frame is hooked, and no secure action is used.
 
@@ -32,7 +34,7 @@ Ui.LAYOUT = {
   WIDTH = 460,
   PAD = 14,
   SUMMARY_TOP = 30,
-  SUMMARY_LINES = 8, -- Ui.SummaryText's most lines
+  SUMMARY_LINES = 9, -- Ui.SummaryText's most lines
   WARNING_LINES = 5,
   LINE = 12,
   GAP = 4,
@@ -151,14 +153,17 @@ function Ui.SummaryText(current)
   if not ns.db.craftGuard then lines[#lines + 1] = "Craft guard is off: crafting materials are not protected." end
   lines[#lines + 1] = plan.limit and ("Limit: %s per stack (%s mode)"):format(ns.formatMoney(plan.limit.copper),
     plan.limit.mode) or "Per-stack limit unavailable: nothing can sell"
+  local weapons = ns.Seller.OpenWeapons(plan)
+  if weapons > 0 then lines[#lines + 1] = ns.count(weapons, "weapon") .. " to review yourself (unticked)" end
   if (current.agedCount or 0) > 0 then lines[#lines + 1] = ns.Seller.AgedLine(current) end
   if (current.soulboundCount or 0) > 0 then
     local arrows = (current.laterCount or 0) + (current.sixtyCount or 0)
-    lines[#lines + 1] = ("%d soulbound (%s%s%s%s)"):format(current.soulboundCount,
+    lines[#lines + 1] = ("%d soulbound (%s%s%s%s%s)"):format(current.soulboundCount,
       (current.futureCount or 0) > 0 and ("%d UNSCORED"):format(current.futureCount) or "vendor only",
       (current.futureRareCount or 0) > 0 and (", %d RARE"):format(current.futureRareCount) or "",
       arrows > 0 and (", %d UPGRADE"):format(arrows) or "",
-      (current.enchantCount or 0) > 0 and (", %d enchanted"):format(current.enchantCount) or "")
+      (current.enchantCount or 0) > 0 and (", %d enchanted"):format(current.enchantCount) or "",
+      (current.manualWeaponCount or 0) > 0 and (", %d manual"):format(current.manualWeaponCount) or "")
   end
   local special = {}
   if (current.manaCount or 0) > 0 then special[1] = ns.count(current.manaCount, "mana potion stack") end
@@ -173,7 +178,8 @@ function Ui.SummaryText(current)
     later[#later + 1] = ("%d more wait for the next batch (limit %d)"):format(current.overflow,
       ns.db.maxSalesPerVisit)
   end
-  if #plan.hold > 0 then later[#later + 1] = ("%d held (/avb preview)"):format(#plan.hold) end
+  local held = #plan.hold - #(plan.manualWeapons or {}) -- those have rows of their own
+  if held > 0 then later[#later + 1] = ("%d held (/avb preview)"):format(held) end
   if #later > 0 then lines[#lines + 1] = table.concat(later, " · ") end
   return table.concat(lines, "\n")
 end
@@ -201,7 +207,7 @@ end
 -- new order from the first page.
 local function arrange(current, keep)
   local fresh, byKey = {}, {}
-  for _, list in ipairs({ current.rows, current.plan.aside or {} }) do
+  for _, list in ipairs({ current.rows, current.plan.aside or {}, current.plan.manualWeapons or {} }) do
     for _, v in ipairs(list) do
       local entry = { key = ns.Seller.StackKey(v.item), verdict = v }
       fresh[#fresh + 1], byKey[entry.key] = entry, v
@@ -237,7 +243,8 @@ local function drawRow(row, entry)
   -- cuts it off: "[3d]" is 3 scan days (the tooltip and summary say so).
   -- So is gear nobody scored.
   row.label:SetText(((v.priceAge or 0) > 0 and ("[%dd] "):format(v.priceAge)
-    or v.future and (v.future.rare and "[RARE, UNSCORED] " or "[UNSCORED] ") or "") .. v.item.link .. " x"
+    or v.manualWeapon and "[REVIEW] " or v.future and (v.future.rare and "[RARE, UNSCORED] " or "[UNSCORED] ") or "")
+    .. v.item.link .. " x"
     .. v.item.count)
   local sells = v.selected and not row.waits
   row.check:SetChecked(v.selected or row.waits)
@@ -246,11 +253,15 @@ local function drawRow(row, entry)
     -- Soulbound gear has no auction value: never show an AH loss for it.
     -- Effects, ignored enchants and never-usable rows say so in the row.
     row.loss:SetText(v.soulbound and (v.effects and "HAS EFFECTS" or v.enchant and "ENCHANTED"
-      or v.unusable and "can't use" or v.future and Ui.FutureLabel(v.future) or "vendor only")
+      or v.unusable and "can't use" or v.future and Ui.FutureLabel(v.future) or v.manualWeapon and "manual"
+      or "vendor only")
       or ns.formatMoney(v.delta or 0))
   elseif row.waits then
     row.value:SetText("next batch")
     row.loss:SetText("")
+  elseif v.manualWeapon and not ns.Seller.WeaponExcluded(v.item) then
+    row.value:SetText(ns.formatMoney((v.unitVendor or 0) * v.item.count))
+    row.loss:SetText("not ticked")
   else
     row.value:SetText("excluded")
     row.loss:SetText(ns.Unticked.Holds(v.item.itemID) and "remembered" or "this visit")
@@ -308,6 +319,8 @@ local function draw(current, problem, keep, note)
     text, normal = withBuyback(note), true
   elseif ns.Unticked.Lost() and #entries > 0 then
     text, normal = withBuyback(ns.Unticked.CanClearLost() and LOST_WARNING or LOST_UNKNOWN_WARNING), true
+  elseif #current.rows == 0 and ns.Seller.OpenWeapons(plan) > 0 then
+    text = "A lower score does not prove a downgrade here. Tick a weapon only if you have no use for it."
   elseif #current.rows == 0 and (current.asideCount or 0) > 0 then
     text = "Every stack left is excluded. Tick what may sell, or press Include all."
   elseif #current.rows == 0 then
@@ -339,6 +352,7 @@ end
 --- Rebuilds the shown list from the live bags.
 function Ui.Refresh()
   if not ui or not shown(ui.panel) then return end
+  ns.Seller.ClearWeaponReview()
   draw(ns.Seller.BuildReview())
 end
 
@@ -371,7 +385,7 @@ local function onCheckClicked(row)
   end
   -- A stack that was set aside joins the batch: plan it anew.
   local fresh, why = review, nil
-  if not inBatch then fresh, why = ns.Seller.BuildReview() end
+  if not inBatch or v.manualWeapon then fresh, why = ns.Seller.BuildReview() end
   draw(fresh, why, true, problem)
 end
 
@@ -496,8 +510,12 @@ local function build(made)
       if type(GameTooltip) ~= "table" then return end
       pcall(function()
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText("Ticked: sells if you confirm.\nUnticked: stays in your bags. AVB remembers the item "
-          .. "(every stack of it) on this character until you tick it again.", 1, 1, 1, 1, true)
+        local text = row.verdict and row.verdict.manualWeapon
+          and "Ticked: sells if you confirm.\nUnticked: stays in your bags. It starts unticked every time, and "
+          .. "Include all never ticks it."
+          or "Ticked: sells if you confirm.\nUnticked: stays in your bags. AVB remembers the item "
+          .. "(every stack of it) on this character until you tick it again."
+        GameTooltip:SetText(text, 1, 1, 1, 1, true)
         GameTooltip:Show()
       end)
     end)
@@ -535,6 +553,9 @@ local function build(made)
           if v.future.arrow then
             GameTooltip:AddLine(ns.Soulbound.FUTURE_ARROWS[v.future.arrow] .. ".", 1, 0.3, 0.3, true)
           end
+        elseif v.manualWeapon then
+          GameTooltip:AddLine("Soulbound: vendor price only. Your two-hander was compared with this weapon alone, "
+            .. "not with this weapon plus a shield or off hand. You decide.", 1, 0.82, 0, true)
         elseif v.soulbound then
           GameTooltip:AddLine("Soulbound: vendor price only. Forever Leveling BiS: not an upgrade vs equipped. "
             .. "Disenchant, alt, transmog and off-spec value not judged.", 1, 0.82, 0, true)
@@ -695,6 +716,7 @@ end
 
 --- Marks a shown review out of date: selling waits for an explicit Refresh.
 function Ui.MarkStale(message)
+  ns.Seller.ClearWeaponReview()
   if not ui or not shown(ui.panel) or not review or stale then return end
   stale = true
   setEnabled(ui.sellButton, false)

@@ -23,23 +23,23 @@ modeled on other addons. The tests here check packaging, not selling.
 
    ```
    python3 -m unittest discover -s tests
-   python3 scripts/build_release.py --out dist/v1.19.0 --previous-version v1.18.0
+   python3 scripts/build_release.py --out dist/v1.20.0 --previous-version v1.19.0
    ```
 
    For later releases add `--previous-version` with the last published version.
 
 The script refuses to overwrite files, and refuses a release if the TOC, version,
-file list or upper and lower case do not match. `--check dist/v1.19.0` compares
+file list or upper and lower case do not match. `--check dist/v1.20.0` compares
 existing files with the source.
 
 ## Publish
 
 Create a normal GitHub release (not a draft or pre-release) with the tag
-`v1.19.0`, and attach both files:
+`v1.20.0`, and attach both files:
 
 | File | Why |
 | --- | --- |
-| `AuctionVendorBridge-v1.19.0-forever.zip` | The addon folder and nothing else |
+| `AuctionVendorBridge-v1.20.0-forever.zip` | The addon folder and nothing else |
 | `release.json` | Tells WowUp that the ZIP is for WoW Forever, Interface 16001 |
 
 Keep the names exactly as built. GitHub's own "Source code" archives cannot be

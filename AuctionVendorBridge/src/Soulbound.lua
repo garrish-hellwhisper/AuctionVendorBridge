@@ -897,12 +897,26 @@ end
 -- Assessment
 -- ============================================================================
 
+-- A narrow exception for manual review: a plain main-hand-capable one-hander
+-- versus an equipped two-handed weapon with a confirmed empty off hand. The
+-- provider's scores compare individual items, NOT alternate weapon sets.
+local function weaponReviewSlot(item, info)
+  if info.classID ~= 2 or not (info.equipLoc == "INVTYPE_WEAPON" or info.equipLoc == "INVTYPE_WEAPONMAINHAND")
+    or (item.quality ~= 1 and item.quality ~= 2) then return nil end
+  local main, off = equipped(16), equipped(17)
+  if not main or off ~= false or slotLocked(16) ~= false then return nil end
+  local worn = ns.Api.ItemInfo(main)
+  if not worn or worn.classID ~= 2 or worn.equipLoc ~= "INVTYPE_2HWEAPON" or type(worn.name) ~= "string"
+    or worn.name == "" then return nil end
+  return { slot = 16, offHand = false, link = main, equipLoc = worn.equipLoc, name = worn.name }
+end
+
 --- Judges a bound gear stack (already through Gear.Check and the bound
 --- check). Returns a table: ok (true only for a strict non-upgrade), code and
 --- detail (why it holds), summary and comparison (when ok), trace (every step,
 --- for /avb upgrade). `enchant` (Soulbound.Enchant's table): score the
---- item without it.
-function Soulbound.Assess(item, info, enchant)
+--- item without it. `extra` is the verified gear link metadata from Gear.Check.
+function Soulbound.Assess(item, info, enchant, extra)
   local trace = {}
   local function note(text) trace[#trace + 1] = text end
 
@@ -991,6 +1005,18 @@ function Soulbound.Assess(item, info, enchant)
   end
 
   local slots, slotProblem = slotsFor(info.equipLoc, setup)
+  local manual
+  if not slots and not enchant and not effects and extra and not extra.suffix and not extra.upgrade then
+    manual = weaponReviewSlot(item, info)
+    if manual and not ns.db.soulboundWeaponReview then
+      note("one-hander while you wear a two-hander: /avb soulbound weapons on lists it for your own review if it "
+        .. "scores lower")
+      manual = nil
+    elseif manual then
+      slots = { manual }
+      note("one-hander while you wear a two-hander: single scores do not compare whole weapon setups")
+    end
+  end
   if not slots then return result("soulbound-config", slotProblem, trace) end
 
   -- The bag arrow is an extra guard only. AVB judges gear for the
@@ -1004,7 +1030,7 @@ function Soulbound.Assess(item, info, enchant)
   -- later level by its required level above, and loading by GetGain.
   local okArrow, arrow = ask(api, "GetBagArrow", item.link)
   if not okArrow then return result("soulbound-unknown", "GetBagArrow failed", trace) end
-  if arrow == "now" or arrow == "later" then
+  if arrow == "now" or arrow == "later" or (manual and arrow == "sixty") then
     return result("soulbound-upgrade", ("Forever Leveling BiS shows its %q bag arrow"):format(arrow), trace)
   elseif arrow == "sixty" then
     note('level-60 ("sixty") bag arrow ignored: AVB judges gear for your current level only')
@@ -1017,6 +1043,7 @@ function Soulbound.Assess(item, info, enchant)
 
   -- Every spec line: a strict, finite loss over its compared gear.
   local key = { "v" .. fmt(version), item.link, "main:" .. spec .. "/" .. setup }
+  if manual then key[#key + 1] = "manual weapon review at level " .. fmt(level) end
   local gains = {}
   for i, line in ipairs(lines) do
     local ok, gain, loading = ask(api, "GetGain", item.link, i, { carried = true })
@@ -1067,6 +1094,13 @@ function Soulbound.Assess(item, info, enchant)
     key[#key + 1] = table.concat({ s.slot, tostring(s.offHand), s.link, fmt(mine), fmt(theirs) }, "|")
   end
 
+  if manual then
+    local summary = ("manual weapon review, vendor only: scores below your %s (%s); not a proven downgrade: you may "
+      .. "want it with a shield or off hand"):format(manual.name, compared[1])
+    return { ok = true, manualWeapon = true, summary = summary, comparison = table.concat(key, "\n"), trace = trace,
+      slots = slots, gains = gains }
+  end
+
   local summary = ("soulbound non-upgrade, vendor only (no AH value): %s/%s %s; gain below 0 on all %d spec "
     .. "line(s) (main %s)"):format(spec, setup, table.concat(compared, ", "), #lines, short(gains[1]))
   if effects then
@@ -1098,7 +1132,7 @@ function Soulbound.Judge(item, info, extra)
   if (not judged or judged.ok == nil) and ns.db.soulboundFuture then
     judged = Soulbound.AssessFuture(item, info, extra)
   end
-  if not judged or judged.ok == nil then judged = Soulbound.Assess(item, info, enchant) end
+  if not judged or judged.ok == nil then judged = Soulbound.Assess(item, info, enchant, extra) end
   judged.enchant = enchant
   return judged
 end
